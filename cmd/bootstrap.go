@@ -239,22 +239,22 @@ Flags:
 		cert.NotAfter.UTC().Format(time.DateOnly), cert.DaysRemaining())
 	out.stepf("permissions", "%s", describeScope(cluster))
 
+	// Check the objects named after the self ServiceAccount before anything is
+	// written. If k2a-token-sync did not create them, provisioning would stop on
+	// them after it had created the ServiceAccount, and a dry run would not
+	// mention them. --complete does not provision the identity, so it skips this.
+	//
+	// --print-downstream checks too, because applying its manifest would
+	// overwrite a foreign ClusterRole.
+	if err := checkSelfIdentity(ctx, downstreamClient, cluster, out, *complete, *printDownstream); err != nil {
+		return err
+	}
+
 	if *printDownstream {
 		out.blank()
 		out.notef("Apply the manifest below to %s, then re-run this command with --complete.", downstreamCfg.Host)
 		out.blank()
 		return printDownstreamManifest(cluster)
-	}
-
-	// Before provisioning: a ClusterRole or ClusterRoleBinding named after the
-	// self ServiceAccount that k2a-token-sync did not create. Provisioning would
-	// stop on it after creating the ServiceAccount, and a dry run would not
-	// mention it. --complete and --print-downstream do not provision the identity.
-	if !*complete {
-		if err := downstream.CheckSelfIdentity(ctx, downstreamClient,
-			cluster.ServiceAccount.Namespace, cluster.SelfServiceAccountName); err != nil {
-			return fmt.Errorf("%w.\n  Nothing has been changed", err)
-		}
 	}
 
 	// Resolve the receiving cluster before minting or creating anything. Finding
@@ -575,6 +575,36 @@ func (t registrationTarget) report(out *steps, argocdNamespace, secretName strin
 		if adopted {
 			out.stepf("registration", "adopting %s on request", secret)
 		}
+	}
+}
+
+// checkSelfIdentity refuses to go on if an object that k2a-token-sync did not
+// create is in the way of the self identity. It does nothing with --complete,
+// which does not provision the identity.
+//
+// If the objects cannot be read, it returns the error. With --print-downstream
+// it only prints a warning, because that credential may be limited on purpose.
+func checkSelfIdentity(
+	ctx context.Context, client kubernetes.Interface, cluster config.Cluster, out *steps, complete, printDownstream bool,
+) error {
+	if complete {
+		return nil
+	}
+	err := downstream.CheckSelfIdentity(ctx, client, cluster.ServiceAccount.Namespace, cluster.SelfServiceAccountName)
+	switch {
+	case err == nil:
+		return nil
+	case downstream.IsSelfIdentityConflict(err):
+		return fmt.Errorf("%w.\n  Nothing has been changed", err)
+	case printDownstream:
+		out.warnf("could not check for an existing %s ClusterRole or ClusterRoleBinding: %v",
+			cluster.SelfServiceAccountName, err)
+		out.warnf("applying the manifest below replaces the rules of a ClusterRole with that name, " +
+			"whoever created it")
+		return nil
+	default:
+		return fmt.Errorf("checking for an existing %s ClusterRole or ClusterRoleBinding: %w.\n  Nothing has been changed",
+			cluster.SelfServiceAccountName, err)
 	}
 }
 

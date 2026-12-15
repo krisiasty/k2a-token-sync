@@ -1,17 +1,23 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"io"
 	"reflect"
 	"strings"
 	"testing"
 
+	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	kubefake "k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 	"sigs.k8s.io/yaml"
 
@@ -332,5 +338,87 @@ func TestBootstrapProceedsWhenTheInventoryCannotBeRead(t *testing.T) {
 	// have caught a duplicate did not run, and nobody would know.
 	if !strings.Contains(out.String(), "unknown") {
 		t.Errorf("nothing was said about the check that could not run: %q", out.String())
+	}
+}
+
+func selfIdentityTestCluster() config.Cluster {
+	return config.Cluster{
+		Name:                   "standalone-1",
+		ServiceAccount:         config.ServiceAccountRef{Namespace: "kube-system", Name: "argocd-manager"},
+		SelfServiceAccountName: "k2a-token-sync",
+	}
+}
+
+func foreignSelfClusterRole() *rbacv1.ClusterRole {
+	return &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{
+		Name:   "k2a-token-sync",
+		Labels: map[string]string{"app.kubernetes.io/managed-by": "Helm"},
+	}}
+}
+
+func forbidSelfIdentityReads(client *kubefake.Clientset) {
+	client.PrependReactor("get", "clusterroles", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "clusterroles"}, "k2a-token-sync", errors.New("no"))
+	})
+}
+
+// The refusal has to say that nothing was changed, and it has to stop bootstrap
+// in both the normal mode and --print-downstream. Applying that manifest would
+// overwrite the foreign ClusterRole.
+func TestCheckSelfIdentityRefusesAForeignClusterRole(t *testing.T) {
+	t.Parallel()
+
+	for _, printDownstream := range []bool{false, true} {
+		client := kubefake.NewSimpleClientset(foreignSelfClusterRole())
+		err := checkSelfIdentity(context.Background(), client, selfIdentityTestCluster(), &steps{w: io.Discard},
+			false, printDownstream)
+		if err == nil {
+			t.Fatalf("printDownstream=%v: a foreign clusterrole was accepted", printDownstream)
+		}
+		if !strings.Contains(err.Error(), "not created by k2a-token-sync") ||
+			!strings.Contains(err.Error(), "Nothing has been changed") {
+			t.Errorf("printDownstream=%v: unexpected error: %v", printDownstream, err)
+		}
+	}
+}
+
+// --print-downstream may run with a credential that cannot read ClusterRoles.
+// It must warn and carry on. The normal mode must return the API error, not
+// the refusal wording.
+func TestCheckSelfIdentityHandlesAnUnreadableCluster(t *testing.T) {
+	t.Parallel()
+
+	var warnings bytes.Buffer
+	client := kubefake.NewSimpleClientset()
+	forbidSelfIdentityReads(client)
+	if err := checkSelfIdentity(context.Background(), client, selfIdentityTestCluster(), &steps{w: &warnings}, false, true); err != nil {
+		t.Fatalf("--print-downstream must go on when the check cannot read: %v", err)
+	}
+	if !strings.Contains(warnings.String(), "warning") || !strings.Contains(warnings.String(), "replaces the rules") {
+		t.Errorf("no warning was printed: %q", warnings.String())
+	}
+
+	client = kubefake.NewSimpleClientset()
+	forbidSelfIdentityReads(client)
+	err := checkSelfIdentity(context.Background(), client, selfIdentityTestCluster(), &steps{w: io.Discard}, false, false)
+	if err == nil || !apierrors.IsForbidden(err) {
+		t.Fatalf("the normal mode must return the API error, got: %v", err)
+	}
+	if !strings.Contains(err.Error(), "checking for an existing k2a-token-sync ClusterRole") {
+		t.Errorf("the error does not say what failed: %v", err)
+	}
+}
+
+// --complete is for a cluster whose identities an administrator applied by
+// hand. They may not carry our label, so the check must not look at them.
+func TestCheckSelfIdentityIsSkippedByComplete(t *testing.T) {
+	t.Parallel()
+
+	client := kubefake.NewSimpleClientset(foreignSelfClusterRole())
+	if err := checkSelfIdentity(context.Background(), client, selfIdentityTestCluster(), &steps{w: io.Discard}, true, false); err != nil {
+		t.Fatalf("--complete must skip the check: %v", err)
+	}
+	if n := len(client.Actions()); n != 0 {
+		t.Errorf("--complete made %d API calls, want none", n)
 	}
 }

@@ -16,6 +16,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 )
@@ -370,8 +371,8 @@ func TestEnsureSelfIdentityRefusesAClusterRoleItDidNotCreate(t *testing.T) {
 	}
 }
 
-// CheckSelfIdentity runs before bootstrap provisions anything, so it must
-// refuse what EnsureSelfIdentity would refuse, and it must never write.
+// CheckSelfIdentity runs before bootstrap provisions anything. It must refuse
+// what EnsureSelfIdentity would refuse, and it must never write.
 func TestCheckSelfIdentity(t *testing.T) {
 	t.Parallel()
 
@@ -429,18 +430,7 @@ func TestCheckSelfIdentity(t *testing.T) {
 					ObjectMeta: helm("k2a-token-sync"), RoleRef: ref("view"), Subjects: subject("kube-system"),
 				},
 			},
-			wantErr: `binds ClusterRole "view"`,
-		},
-		{
-			name: "binding to a Role of the same name",
-			objects: []runtime.Object{
-				&rbacv1.ClusterRoleBinding{
-					ObjectMeta: helm("k2a-token-sync"),
-					RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: "k2a-token-sync"},
-					Subjects:   subject("kube-system"),
-				},
-			},
-			wantErr: `binds Role "k2a-token-sync"`,
+			wantErr: `binds "view"`,
 		},
 	}
 
@@ -457,12 +447,42 @@ func TestCheckSelfIdentity(t *testing.T) {
 				t.Fatal("expected a refusal, got nil")
 			case tc.wantErr != "" && !strings.Contains(err.Error(), tc.wantErr):
 				t.Errorf("error %q does not contain %q", err, tc.wantErr)
+			case tc.wantErr != "" && !IsSelfIdentityConflict(err):
+				t.Errorf("a refusal must satisfy IsSelfIdentityConflict: %v", err)
 			}
 
 			for _, a := range client.Actions() {
 				if a.GetVerb() != "get" {
 					t.Errorf("CheckSelfIdentity made a %s call; it must only read", a.GetVerb())
 				}
+			}
+		})
+	}
+}
+
+// A failed read is not a refusal. Callers need to tell the two apart, because
+// a credential that cannot read ClusterRoles is not a sign of a conflict.
+func TestCheckSelfIdentityReportsAFailedReadAsNotAConflict(t *testing.T) {
+	t.Parallel()
+
+	for _, resource := range []string{"clusterroles", "clusterrolebindings"} {
+		t.Run(resource, func(t *testing.T) {
+			t.Parallel()
+
+			client := fake.NewSimpleClientset()
+			client.PrependReactor("get", resource, func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: resource}, "k2a-token-sync", errors.New("no"))
+			})
+
+			err := CheckSelfIdentity(context.Background(), client, "kube-system", "k2a-token-sync")
+			if err == nil {
+				t.Fatal("expected an error, got nil")
+			}
+			if IsSelfIdentityConflict(err) {
+				t.Errorf("a failed read was reported as a conflict: %v", err)
+			}
+			if !apierrors.IsForbidden(err) {
+				t.Errorf("the API error was not preserved: %v", err)
 			}
 		})
 	}

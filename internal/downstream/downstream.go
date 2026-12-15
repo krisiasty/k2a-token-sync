@@ -167,18 +167,21 @@ func EnsureServiceAccount(ctx context.Context, client kubernetes.Interface, name
 // what is required rather than left to read a raw API error.
 var ErrRoleRefImmutable = errors.New("clusterrolebinding references a different role")
 
-// checkExistingBinding reports why an existing binding cannot be used for
-// saNamespace/saName and clusterRole, or nil if it can. EnsureClusterRoleBinding
-// and CheckSelfIdentity both use it, so a dry run and a real run agree.
+// checkExistingBinding says why an existing binding cannot be used for
+// saNamespace/saName and clusterRole. It returns nil if the binding can be used.
+// EnsureClusterRoleBinding and CheckSelfIdentity both call it, so a dry run and
+// a real run give the same answer.
+//
+// It compares the role name only. The API server accepts only ClusterRole as
+// the kind of a ClusterRoleBinding's roleRef.
 func checkExistingBinding(existing *rbacv1.ClusterRoleBinding, clusterRole, saNamespace, saName string) error {
 	bindingName := existing.Name
-	if existing.RoleRef.APIGroup != rbacv1.GroupName || existing.RoleRef.Kind != "ClusterRole" ||
-		existing.RoleRef.Name != clusterRole {
-		return fmt.Errorf("%w: %s binds %s %q but this connection asks for ClusterRole %q. "+
+	if existing.RoleRef.Name != clusterRole {
+		return fmt.Errorf("%w: %s binds %q but this connection asks for %q. "+
 			"A roleRef is immutable, so the binding has to be replaced, and k2a-token-sync holds "+
 			"bind on %q alone — re-run 'k2a-token-sync bootstrap --replace-binding' for this cluster, "+
 			"which has the credentials for both. ArgoCD keeps working until its credential expires",
-			ErrRoleRefImmutable, bindingName, existing.RoleRef.Kind, existing.RoleRef.Name, clusterRole, existing.RoleRef.Name)
+			ErrRoleRefImmutable, bindingName, existing.RoleRef.Name, clusterRole, existing.RoleRef.Name)
 	}
 	for _, s := range existing.Subjects {
 		if s.Kind == rbacv1.ServiceAccountKind && s.Name == saName && s.Namespace == saNamespace {
@@ -453,23 +456,40 @@ func updateOwnClusterRole(ctx context.Context, client kubernetes.Interface, role
 	return nil
 }
 
-// errForeignClusterRole is the refusal for a ClusterRole that k2a-token-sync did not create.
-func errForeignClusterRole(name string) error {
-	return fmt.Errorf("clusterrole %s already exists but was not created by k2a-token-sync: it does not have "+
-		"the label app.kubernetes.io/managed-by=k2a-token-sync. Bootstrap will not change it, because that would "+
-		"give k2a-token-sync's permissions to whatever is bound to it. If k2a-token-sync chart 0.8.0 or 0.9.0 was "+
-		"installed on this cluster, the chart created it: upgrade the chart, delete clusterrole and "+
-		"clusterrolebinding %s if they still exist, and run bootstrap again. Otherwise, choose a different name "+
-		"with --self-serviceaccount", name, name)
+// selfIdentityConflict is the error for an existing object that stops bootstrap
+// from provisioning the self identity. Use IsSelfIdentityConflict to tell it
+// apart from an API error, such as a failed read.
+type selfIdentityConflict string
+
+func (e selfIdentityConflict) Error() string { return string(e) }
+
+// IsSelfIdentityConflict reports whether err says that an existing object
+// blocks the self identity, as opposed to a failed API call.
+func IsSelfIdentityConflict(err error) bool {
+	var c selfIdentityConflict
+	return errors.As(err, &c)
 }
 
-// CheckSelfIdentity reads the ClusterRole and ClusterRoleBinding named after the
-// self ServiceAccount and returns an error if EnsureSelfIdentity would refuse
-// to use them. It writes nothing.
+// errForeignClusterRole is the error for a ClusterRole that k2a-token-sync did not create.
+func errForeignClusterRole(name string) error {
+	return selfIdentityConflict(fmt.Sprintf("clusterrole %s already exists but was not created by k2a-token-sync: "+
+		"it does not have the label app.kubernetes.io/managed-by=k2a-token-sync. Bootstrap will not change it, "+
+		"because that would give k2a-token-sync's permissions to whatever is bound to it. If k2a-token-sync chart "+
+		"0.8.0 or 0.9.0 was installed on this cluster, the chart created it: upgrade the chart, delete clusterrole "+
+		"and clusterrolebinding %s if they still exist, and run bootstrap again. Otherwise, choose a different "+
+		"name with --self-serviceaccount", name, name))
+}
+
+// CheckSelfIdentity reads the ClusterRole and ClusterRoleBinding that have the
+// same name as the self ServiceAccount. It returns an error if EnsureSelfIdentity
+// would refuse to use them. It never writes.
 //
-// Bootstrap calls it before provisioning. EnsureSelfIdentity makes the same
-// checks, but only after it has created the ServiceAccount, and a dry run never
-// gets that far.
+// Bootstrap calls it before it provisions anything. EnsureSelfIdentity makes
+// the same checks, but only after it has created the ServiceAccount, and a dry
+// run never gets that far.
+//
+// A refusal satisfies IsSelfIdentityConflict. Any other error means a read
+// failed, for example because the credential may not read ClusterRoles.
 func CheckSelfIdentity(ctx context.Context, client kubernetes.Interface, namespace, name string) error {
 	role, err := client.RbacV1().ClusterRoles().Get(ctx, name, metav1.GetOptions{})
 	switch {
@@ -493,15 +513,15 @@ func CheckSelfIdentity(ctx context.Context, client kubernetes.Interface, namespa
 	case err == nil:
 		return nil
 	case errors.Is(err, ErrRoleRefImmutable):
-		// --replace-binding only replaces ArgoCD's binding, so the advice in
-		// the shared error does not apply here.
-		return fmt.Errorf("clusterrolebinding %s already exists but binds %s %q, not ClusterRole %s. "+
+		// --replace-binding only replaces ArgoCD's binding. The advice in the
+		// shared error would not help here, so this error gives its own.
+		return selfIdentityConflict(fmt.Sprintf("clusterrolebinding %s already exists but binds %q, not clusterrole %s. "+
 			"Bootstrap will not change it. Delete it if it is not needed, or choose a different name "+
-			"with --self-serviceaccount", name, binding.RoleRef.Kind, binding.RoleRef.Name, name)
+			"with --self-serviceaccount", name, binding.RoleRef.Name, name))
 	default:
-		return fmt.Errorf("clusterrolebinding %s already exists but is not bound to serviceaccount %s/%s. "+
-			"Bootstrap will not change it. Delete it if it is not needed, or choose a different name "+
-			"with --self-serviceaccount", name, namespace, name)
+		return selfIdentityConflict(fmt.Sprintf("clusterrolebinding %s already exists but is not bound to "+
+			"serviceaccount %s/%s. Bootstrap will not change it. Delete it if it is not needed, or choose a "+
+			"different name with --self-serviceaccount", name, namespace, name))
 	}
 }
 
