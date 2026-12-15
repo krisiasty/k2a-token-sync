@@ -402,6 +402,14 @@ func EnsureSelfIdentity(ctx context.Context, client kubernetes.Interface, namesp
 			"the role it must be able to bind was never set", namespace, name)
 	}
 
+	// Look for a conflict before writing anything. A foreign binding to this
+	// role name would give the role's rules to its subjects as soon as the role
+	// exists. A failed read is not a conflict. The steps below make their own
+	// checks and report their own errors.
+	if err := CheckSelfIdentity(ctx, client, namespace, name); IsSelfIdentityConflict(err) {
+		return err
+	}
+
 	if _, err := EnsureServiceAccount(ctx, client, namespace, name); err != nil {
 		return err
 	}
@@ -490,12 +498,20 @@ func errForeignClusterRole(name string) error {
 // would refuse to use them. It never writes.
 //
 // Bootstrap calls it before it provisions anything. EnsureSelfIdentity makes
-// the same checks, but only after it has created the ServiceAccount, and a dry
-// run never gets that far.
+// the same checks, but a dry run never gets that far.
 //
 // A refusal satisfies IsSelfIdentityConflict. Any other error means a read
-// failed, for example because the credential may not read ClusterRoles.
+// failed, for example because the credential may not read ClusterRoles. It
+// reads both objects even if one read fails, so it still finds a conflict in
+// the other. It reports a failed read only when it found no conflict.
+//
+// The ClusterRole must have the managed-by label. The binding does not need
+// it: EnsureClusterRoleBinding has never required the label either, and the
+// binding is safe to reuse when it has the right role and subject. 'remove'
+// leaves a binding without the label alone.
 func CheckSelfIdentity(ctx context.Context, client kubernetes.Interface, namespace, name string) error {
+	var readErr error
+
 	role, err := client.RbacV1().ClusterRoles().Get(ctx, name, metav1.GetOptions{})
 	switch {
 	case err == nil:
@@ -503,17 +519,19 @@ func CheckSelfIdentity(ctx context.Context, client kubernetes.Interface, namespa
 			return errForeignClusterRole(name)
 		}
 	case !apierrors.IsNotFound(err):
-		return fmt.Errorf("getting clusterrole %s: %w", name, err)
+		readErr = fmt.Errorf("getting clusterrole %s: %w", name, err)
 	}
 
 	binding, err := client.RbacV1().ClusterRoleBindings().Get(ctx, name, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		return nil
+	switch {
+	case err == nil:
+		if err := selfBindingConflict(binding, namespace, name); err != nil {
+			return err
+		}
+	case !apierrors.IsNotFound(err) && readErr == nil:
+		readErr = fmt.Errorf("getting clusterrolebinding %s: %w", name, err)
 	}
-	if err != nil {
-		return fmt.Errorf("getting clusterrolebinding %s: %w", name, err)
-	}
-	return selfBindingConflict(binding, namespace, name)
+	return readErr
 }
 
 // selfBindingConflict returns a conflict if an existing ClusterRoleBinding

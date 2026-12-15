@@ -937,6 +937,8 @@ someone with administrative access can change these objects:
   `--print-downstream` runs the check as well, because applying its manifest would overwrite a ClusterRole that
   something else created.
   `--complete` skips the check, because it does not create these objects.
+  Only #4 needs the label. A binding with the right role and subject is accepted without it, and `remove` leaves
+  such a binding alone.
 - `bootstrap --replace-binding` deletes and recreates #2 when `--cluster-role` changes.
 - [`remove`](#removing-a-cluster) deletes all five objects, except any that do not have the label.
 

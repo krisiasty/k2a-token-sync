@@ -371,7 +371,7 @@ func TestCheckSelfIdentityRefusesAForeignClusterRole(t *testing.T) {
 	for _, printDownstream := range []bool{false, true} {
 		client := kubefake.NewSimpleClientset(foreignSelfClusterRole())
 		err := checkSelfIdentity(context.Background(), client, selfIdentityTestCluster(), &steps{w: io.Discard},
-			false, printDownstream)
+			false, printDownstream, false)
 		if err == nil {
 			t.Fatalf("printDownstream=%v: a foreign clusterrole was accepted", printDownstream)
 		}
@@ -397,7 +397,7 @@ func TestCheckSelfIdentityRefusesAForeignBindingWithoutWriting(t *testing.T) {
 	for _, printDownstream := range []bool{false, true} {
 		client := kubefake.NewSimpleClientset(binding)
 		err := checkSelfIdentity(context.Background(), client, selfIdentityTestCluster(), &steps{w: io.Discard},
-			false, printDownstream)
+			false, printDownstream, false)
 		if err == nil || !strings.Contains(err.Error(), "not bound to serviceaccount kube-system/k2a-token-sync") ||
 			!strings.Contains(err.Error(), "Nothing has been changed") {
 			t.Errorf("printDownstream=%v: unexpected error: %v", printDownstream, err)
@@ -420,7 +420,7 @@ func TestCheckSelfIdentityWarnsWhenTheClusterRolesCannotBeRead(t *testing.T) {
 		client := kubefake.NewSimpleClientset()
 		forbidSelfIdentityReads(client)
 		err := checkSelfIdentity(context.Background(), client, selfIdentityTestCluster(), &steps{w: &warnings},
-			false, printDownstream)
+			false, printDownstream, false)
 		if err != nil {
 			t.Fatalf("printDownstream=%v: a forbidden read must only warn: %v", printDownstream, err)
 		}
@@ -430,6 +430,22 @@ func TestCheckSelfIdentityWarnsWhenTheClusterRolesCannotBeRead(t *testing.T) {
 		if got := strings.Contains(warnings.String(), "replaces the rules"); got != printDownstream {
 			t.Errorf("printDownstream=%v: overwrite warning printed = %v: %q", printDownstream, got, warnings.String())
 		}
+	}
+}
+
+// A dry run creates nothing, so its warning must not say that it will.
+func TestCheckSelfIdentityWarningNamesTheDryRun(t *testing.T) {
+	t.Parallel()
+
+	var warnings bytes.Buffer
+	client := kubefake.NewSimpleClientset()
+	forbidSelfIdentityReads(client)
+	if err := checkSelfIdentity(context.Background(), client, selfIdentityTestCluster(), &steps{w: &warnings},
+		false, false, true); err != nil {
+		t.Fatalf("a forbidden read must only warn: %v", err)
+	}
+	if !strings.Contains(warnings.String(), "a real run would still refuse") {
+		t.Errorf("the warning does not name the dry run: %q", warnings.String())
 	}
 }
 
@@ -447,7 +463,7 @@ func TestCheckSelfIdentityReportsOtherReadErrorsAsThey(t *testing.T) {
 	}
 
 	var warnings bytes.Buffer
-	err := checkSelfIdentity(context.Background(), newClient(), selfIdentityTestCluster(), &steps{w: &warnings}, false, true)
+	err := checkSelfIdentity(context.Background(), newClient(), selfIdentityTestCluster(), &steps{w: &warnings}, false, true, false)
 	if err != nil {
 		t.Fatalf("--print-downstream must go on: %v", err)
 	}
@@ -455,7 +471,7 @@ func TestCheckSelfIdentityReportsOtherReadErrorsAsThey(t *testing.T) {
 		t.Errorf("the warning must give the error and nothing more: %q", warnings.String())
 	}
 
-	err = checkSelfIdentity(context.Background(), newClient(), selfIdentityTestCluster(), &steps{w: io.Discard}, false, false)
+	err = checkSelfIdentity(context.Background(), newClient(), selfIdentityTestCluster(), &steps{w: io.Discard}, false, false, false)
 	if err == nil || !strings.Contains(err.Error(), "checking for an existing k2a-token-sync ClusterRole") {
 		t.Fatalf("the normal mode must stop and say what failed: %v", err)
 	}
@@ -467,7 +483,7 @@ func TestCheckSelfIdentityIsSkippedByComplete(t *testing.T) {
 	t.Parallel()
 
 	client := kubefake.NewSimpleClientset(foreignSelfClusterRole())
-	if err := checkSelfIdentity(context.Background(), client, selfIdentityTestCluster(), &steps{w: io.Discard}, true, false); err != nil {
+	if err := checkSelfIdentity(context.Background(), client, selfIdentityTestCluster(), &steps{w: io.Discard}, true, false, false); err != nil {
 		t.Fatalf("--complete must skip the check: %v", err)
 	}
 	if n := len(client.Actions()); n != 0 {

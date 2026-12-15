@@ -246,7 +246,7 @@ Flags:
 	//
 	// --print-downstream checks too, because applying its manifest would
 	// overwrite a foreign ClusterRole.
-	if err := checkSelfIdentity(ctx, downstreamClient, cluster, out, *complete, *printDownstream); err != nil {
+	if err := checkSelfIdentity(ctx, downstreamClient, cluster, out, *complete, *printDownstream, *dryRun); err != nil {
 		return err
 	}
 
@@ -582,13 +582,17 @@ func (t registrationTarget) report(out *steps, argocdNamespace, secretName strin
 // create is in the way of the self identity. It does nothing with --complete,
 // which does not provision the identity.
 //
-// A credential that may not read ClusterRoles gets a warning in every mode.
-// Provisioning still refuses to change a foreign ClusterRole, but only after
-// it has created the ServiceAccount. Any other read error stops bootstrap,
-// except with --print-downstream, which only prints a warning because it can
-// run with a limited credential.
+// A credential that may not read ClusterRoles gets a warning in every other
+// mode. Any other read error stops bootstrap, except with --print-downstream,
+// which only prints a warning because it can run with a limited credential.
+// What the warning says depends on the mode:
+//   - --print-downstream: applying the manifest replaces a foreign ClusterRole.
+//   - --dry-run: a real run would still refuse to change a foreign ClusterRole.
+//   - otherwise: provisioning still refuses to change a foreign ClusterRole,
+//     but only after it has created the ServiceAccount.
 func checkSelfIdentity(
-	ctx context.Context, client kubernetes.Interface, cluster config.Cluster, out *steps, complete, printDownstream bool,
+	ctx context.Context, client kubernetes.Interface, cluster config.Cluster, out *steps,
+	complete, printDownstream, dryRun bool,
 ) error {
 	if complete {
 		return nil
@@ -602,10 +606,14 @@ func checkSelfIdentity(
 		return fmt.Errorf("%w.\n  Nothing has been changed", err)
 	case apierrors.IsForbidden(err):
 		out.warnf("could not check for an existing %s ClusterRole or ClusterRoleBinding: %v", self, err)
-		if printDownstream {
+		switch {
+		case printDownstream:
 			out.warnf("applying the manifest below replaces the rules of a ClusterRole with that name, " +
 				"whoever created it")
-		} else {
+		case dryRun:
+			out.warnf("a real run would still refuse to change a ClusterRole it did not create, " +
+				"but only after it had created the ServiceAccount")
+		default:
 			out.warnf("bootstrap still refuses to change a ClusterRole it did not create, but only after it " +
 				"has created the ServiceAccount")
 		}
