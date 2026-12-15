@@ -259,6 +259,17 @@ Flags:
 		return err
 	}
 
+	// Before provisioning: a ClusterRole or ClusterRoleBinding named after the
+	// self ServiceAccount that k2a-token-sync did not create. Provisioning would
+	// stop on it after creating the ServiceAccount, and a dry run would not
+	// mention it. --complete and --print-downstream do not provision the identity.
+	if !*complete {
+		if err := downstream.CheckSelfIdentity(ctx, downstreamClient,
+			cluster.ServiceAccount.Namespace, cluster.SelfServiceAccountName); err != nil {
+			return fmt.Errorf("%w.\n  Nothing has been changed", err)
+		}
+	}
+
 	// Before provisioning, for the same reason the registration check is: a role
 	// change discovered afterwards would stop with identities already created,
 	// and this is the only point at which it can be prevented rather than

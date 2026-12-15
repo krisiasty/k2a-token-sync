@@ -930,6 +930,9 @@ someone with administrative access can change these objects:
 
 - Running `bootstrap` again updates the rules in #4 when a new release changes them. It does this only if #4 has the
   label above. If something else created a ClusterRole with the same name, bootstrap refuses to change it.
+- Before it creates anything, bootstrap checks #4 and #5. It stops if #4 exists without the label, or if #5 exists but
+  does not bind #3 to #4. `--dry-run` reports this too. `--print-downstream` and `--complete` skip the check, because
+  they do not create these objects.
 - `bootstrap --replace-binding` deletes and recreates #2 when `--cluster-role` changes.
 - [`remove`](#removing-a-cluster) deletes all five objects, except any that do not have the label.
 

@@ -370,6 +370,93 @@ func TestEnsureSelfIdentityRefusesAClusterRoleItDidNotCreate(t *testing.T) {
 	}
 }
 
+// CheckSelfIdentity runs before bootstrap provisions anything, so it must
+// refuse what EnsureSelfIdentity would refuse, and it must never write.
+func TestCheckSelfIdentity(t *testing.T) {
+	t.Parallel()
+
+	managed := func(name string) metav1.ObjectMeta {
+		return metav1.ObjectMeta{Name: name, Labels: ManagedByLabel}
+	}
+	helm := func(name string) metav1.ObjectMeta {
+		return metav1.ObjectMeta{Name: name, Labels: map[string]string{"app.kubernetes.io/managed-by": "Helm"}}
+	}
+	ref := func(role string) rbacv1.RoleRef {
+		return rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: role}
+	}
+	subject := func(ns string) []rbacv1.Subject {
+		return []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Name: "k2a-token-sync", Namespace: ns}}
+	}
+
+	cases := []struct {
+		name    string
+		objects []runtime.Object
+		wantErr string
+	}{
+		{name: "nothing exists"},
+		{
+			name: "our own objects",
+			objects: []runtime.Object{
+				&rbacv1.ClusterRole{ObjectMeta: managed("k2a-token-sync")},
+				&rbacv1.ClusterRoleBinding{
+					ObjectMeta: managed("k2a-token-sync"), RoleRef: ref("k2a-token-sync"), Subjects: subject("kube-system"),
+				},
+			},
+		},
+		{
+			name:    "foreign clusterrole",
+			objects: []runtime.Object{&rbacv1.ClusterRole{ObjectMeta: helm("k2a-token-sync")}},
+			wantErr: "not created by k2a-token-sync",
+		},
+		{
+			name:    "clusterrole with no labels",
+			objects: []runtime.Object{&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "k2a-token-sync"}}},
+			wantErr: "not created by k2a-token-sync",
+		},
+		{
+			name: "binding for another serviceaccount",
+			objects: []runtime.Object{
+				&rbacv1.ClusterRoleBinding{
+					ObjectMeta: helm("k2a-token-sync"), RoleRef: ref("k2a-token-sync"), Subjects: subject("k2a-token-sync"),
+				},
+			},
+			wantErr: "not bound to serviceaccount kube-system/k2a-token-sync",
+		},
+		{
+			name: "binding to another role",
+			objects: []runtime.Object{
+				&rbacv1.ClusterRoleBinding{
+					ObjectMeta: helm("k2a-token-sync"), RoleRef: ref("view"), Subjects: subject("kube-system"),
+				},
+			},
+			wantErr: `binds "view"`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			client := fake.NewSimpleClientset(tc.objects...)
+			err := CheckSelfIdentity(context.Background(), client, "kube-system", "k2a-token-sync")
+			switch {
+			case tc.wantErr == "" && err != nil:
+				t.Fatalf("unexpected error: %v", err)
+			case tc.wantErr != "" && err == nil:
+				t.Fatal("expected a refusal, got nil")
+			case tc.wantErr != "" && !strings.Contains(err.Error(), tc.wantErr):
+				t.Errorf("error %q does not contain %q", err, tc.wantErr)
+			}
+
+			for _, a := range client.Actions() {
+				if a.GetVerb() != "get" {
+					t.Errorf("CheckSelfIdentity made a %s call; it must only read", a.GetVerb())
+				}
+			}
+		})
+	}
+}
+
 // A freshly minted token is proof of nothing until it is used. This is the one
 // call that exercises endpoint, CA, token and RBAC together, so what it reports
 // has to be exact: an unauthenticated token must surface as an error, and an

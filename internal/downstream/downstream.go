@@ -432,12 +432,7 @@ func updateOwnClusterRole(ctx context.Context, client kubernetes.Interface, role
 		return fmt.Errorf("getting clusterrole %s: %w", role.Name, err)
 	}
 	if !isManaged(existing.Labels) {
-		return fmt.Errorf("clusterrole %s already exists but was not created by k2a-token-sync: it does not have "+
-			"the label app.kubernetes.io/managed-by=k2a-token-sync. Bootstrap will not change it, because that would "+
-			"give k2a-token-sync's permissions to whatever is bound to it. If k2a-token-sync chart 0.8.0 or 0.9.0 was "+
-			"installed on this cluster, the chart created it: upgrade the chart, delete clusterrole and "+
-			"clusterrolebinding %s if they still exist, and run bootstrap again. Otherwise, choose a different name "+
-			"with --self-serviceaccount", role.Name, role.Name)
+		return errForeignClusterRole(role.Name)
 	}
 
 	role = role.DeepCopy()
@@ -446,6 +441,56 @@ func updateOwnClusterRole(ctx context.Context, client kubernetes.Interface, role
 		return fmt.Errorf("updating clusterrole %s: %w", role.Name, err)
 	}
 	return nil
+}
+
+// errForeignClusterRole is the refusal for a ClusterRole that k2a-token-sync did not create.
+func errForeignClusterRole(name string) error {
+	return fmt.Errorf("clusterrole %s already exists but was not created by k2a-token-sync: it does not have "+
+		"the label app.kubernetes.io/managed-by=k2a-token-sync. Bootstrap will not change it, because that would "+
+		"give k2a-token-sync's permissions to whatever is bound to it. If k2a-token-sync chart 0.8.0 or 0.9.0 was "+
+		"installed on this cluster, the chart created it: upgrade the chart, delete clusterrole and "+
+		"clusterrolebinding %s if they still exist, and run bootstrap again. Otherwise, choose a different name "+
+		"with --self-serviceaccount", name, name)
+}
+
+// CheckSelfIdentity reads the ClusterRole and ClusterRoleBinding named after the
+// self ServiceAccount and returns an error if EnsureSelfIdentity would refuse
+// to use them. It writes nothing.
+//
+// Bootstrap calls it before provisioning. EnsureSelfIdentity makes the same
+// checks, but only after it has created the ServiceAccount, and a dry run never
+// gets that far.
+func CheckSelfIdentity(ctx context.Context, client kubernetes.Interface, namespace, name string) error {
+	role, err := client.RbacV1().ClusterRoles().Get(ctx, name, metav1.GetOptions{})
+	switch {
+	case err == nil:
+		if !isManaged(role.Labels) {
+			return errForeignClusterRole(name)
+		}
+	case !apierrors.IsNotFound(err):
+		return fmt.Errorf("getting clusterrole %s: %w", name, err)
+	}
+
+	binding, err := client.RbacV1().ClusterRoleBindings().Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("getting clusterrolebinding %s: %w", name, err)
+	}
+	if binding.RoleRef.Name != name {
+		return fmt.Errorf("clusterrolebinding %s already exists but binds %q, not clusterrole %s. "+
+			"Bootstrap will not change it. Delete it if it is not needed, or choose a different name "+
+			"with --self-serviceaccount", name, binding.RoleRef.Name, name)
+	}
+	for _, s := range binding.Subjects {
+		if s.Kind == rbacv1.ServiceAccountKind && s.Name == name && s.Namespace == namespace {
+			return nil
+		}
+	}
+	return fmt.Errorf("clusterrolebinding %s already exists but is not bound to serviceaccount %s/%s. "+
+		"Bootstrap will not change it. Delete it if it is not needed, or choose a different name "+
+		"with --self-serviceaccount", name, namespace, name)
 }
 
 // ClusterCA reads the API server CA bundle from the kube-root-ca.crt ConfigMap.
