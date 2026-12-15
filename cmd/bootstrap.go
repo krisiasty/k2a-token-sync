@@ -588,8 +588,11 @@ func (t registrationTarget) report(out *steps, argocdNamespace, secretName strin
 // What the warning says depends on the mode:
 //   - --print-downstream: applying the manifest replaces a foreign ClusterRole.
 //   - --dry-run: a real run may still stop on a foreign object.
-//   - otherwise: provisioning may still stop on a foreign object, but only
-//     after it has created the ServiceAccount.
+//   - otherwise: provisioning may still stop on a foreign object, after it has
+//     created the ServiceAccount and the ClusterRole.
+//
+// When the check finds nothing, it prints one step line, so a dry run shows
+// that the check ran.
 func checkSelfIdentity(
 	ctx context.Context, client kubernetes.Interface, cluster config.Cluster, out *steps,
 	complete, printDownstream, dryRun bool,
@@ -601,6 +604,7 @@ func checkSelfIdentity(
 	err := downstream.CheckSelfIdentity(ctx, client, cluster.ServiceAccount.Namespace, self)
 	switch {
 	case err == nil:
+		out.stepf("self identity", "no ClusterRole or ClusterRoleBinding named %s is in the way", self)
 		return nil
 	case downstream.IsSelfIdentityConflict(err):
 		return fmt.Errorf("%w.\n  Nothing has been changed", err)
@@ -611,11 +615,11 @@ func checkSelfIdentity(
 			out.warnf("applying the manifest below replaces the rules of a ClusterRole with that name, " +
 				"whoever created it")
 		case dryRun:
-			out.warnf("a real run may still stop on one that k2a-token-sync did not create, " +
-				"but only after it has created the ServiceAccount")
+			out.warnf("a real run may still stop on a ClusterRole or ClusterRoleBinding that k2a-token-sync " +
+				"did not create. By then it may already have created the ServiceAccount and the ClusterRole")
 		default:
-			out.warnf("bootstrap may still stop on one that k2a-token-sync did not create, " +
-				"but only after it has created the ServiceAccount")
+			out.warnf("bootstrap may still stop on a ClusterRole or ClusterRoleBinding that k2a-token-sync " +
+				"did not create. By then it may already have created the ServiceAccount and the ClusterRole")
 		}
 		return nil
 	case printDownstream:

@@ -490,3 +490,26 @@ func TestCheckSelfIdentityIsSkippedByComplete(t *testing.T) {
 		t.Errorf("--complete made %d API calls, want none", n)
 	}
 }
+
+// A clean result must be visible. Otherwise a dry run cannot show that the
+// check ran, and --complete looks the same as a pass.
+func TestCheckSelfIdentityReportsACleanResult(t *testing.T) {
+	t.Parallel()
+
+	var out bytes.Buffer
+	client := kubefake.NewSimpleClientset()
+	if err := checkSelfIdentity(context.Background(), client, selfIdentityTestCluster(), &steps{w: &out}, false, false, true); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !strings.Contains(out.String(), "self identity") {
+		t.Errorf("a clean result printed nothing: %q", out.String())
+	}
+
+	out.Reset()
+	if err := checkSelfIdentity(context.Background(), client, selfIdentityTestCluster(), &steps{w: &out}, true, false, false); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if out.Len() != 0 {
+		t.Errorf("--complete must print nothing: %q", out.String())
+	}
+}

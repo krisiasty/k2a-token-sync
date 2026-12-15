@@ -837,6 +837,7 @@ Downstream cluster — standalone-1
   reached via           https://standalone-1.example.com:6443
   ArgoCD endpoint       https://standalone-1.example.com:6443
   endpoint certificate  valid until 2027-07-31 (364 days left)
+  self identity         no ClusterRole or ClusterRoleBinding named k2a-token-sync is in the way
   identities            kube-system/argocd-manager, kube-system/k2a-token-sync
   verified              the new credential works against the endpoint
 
@@ -930,18 +931,23 @@ someone with administrative access can change these objects:
 
 - Running `bootstrap` again updates the rules in #4 when a new release changes them. It does this only if #4 has the
   label above. If something else created a ClusterRole with the same name, bootstrap refuses to change it.
-- Before it creates anything, bootstrap checks #4 and #5 and stops if either is in the way:
+- Before it creates anything, bootstrap checks #4 and #5. It stops when:
   - #4 exists without the label.
-  - #5 exists but does not bind #3 to #4, or it also binds other subjects. Those subjects would get the rules of #4.
-  - `--dry-run` reports this too.
-  - The check needs `get` on ClusterRoles and ClusterRoleBindings. If the credential cannot read them, bootstrap
-    prints a warning and goes on. It may then still stop on such an object, but only after it has created the
-    ServiceAccount.
+  - #5 exists but does not bind #3 to #4.
+  - #5 also binds other subjects. They would get the rules of #4.
+
+  Only #4 needs the label. A binding that has the right role and no subject except #3 is accepted without it, and
+  `remove` leaves such a binding alone.
+
+  Modes and permissions:
+
+  - `--dry-run` reports the check too.
   - `--print-downstream` runs the check as well, because applying its manifest would overwrite a ClusterRole that
     something else created.
   - `--complete` skips the check, because it does not create these objects.
-  - Only #4 needs the label. A binding that has the right role and no subject except #3 is accepted without it, and
-    `remove` leaves such a binding alone.
+  - The check needs `get` on ClusterRoles and ClusterRoleBindings. If the credential cannot read them, bootstrap prints
+    a warning and goes on. It may then still stop on a foreign object, after it has created the ServiceAccount and
+    the ClusterRole.
 - `bootstrap --replace-binding` deletes and recreates #2 when `--cluster-role` changes.
 - [`remove`](#removing-a-cluster) deletes all five objects, except any that do not have the label.
 
