@@ -460,6 +460,30 @@ func TestCheckSelfIdentity(t *testing.T) {
 	}
 }
 
+// If a foreign binding appears, or is found late, EnsureSelfIdentity must give
+// the same advice as CheckSelfIdentity. --replace-binding does not touch the
+// self binding, so it must not be suggested.
+func TestEnsureSelfIdentityExplainsAForeignBinding(t *testing.T) {
+	t.Parallel()
+
+	binding := &rbacv1.ClusterRoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: "k2a-token-sync"},
+		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "view"},
+	}
+	client := fake.NewSimpleClientset(binding)
+
+	err := EnsureSelfIdentity(context.Background(), client, "kube-system", "k2a-token-sync", clusterAdminRole)
+	if err == nil {
+		t.Fatal("expected a refusal, got nil")
+	}
+	if !IsSelfIdentityConflict(err) || !strings.Contains(err.Error(), `binds "view"`) {
+		t.Errorf("unexpected error: %v", err)
+	}
+	if strings.Contains(err.Error(), "--replace-binding") {
+		t.Errorf("the error suggests --replace-binding, which does not apply: %v", err)
+	}
+}
+
 // A failed read is not a refusal. Callers need to tell the two apart, because
 // a credential that cannot read ClusterRoles is not a sign of a conflict.
 func TestCheckSelfIdentityReportsAFailedReadAsNotAConflict(t *testing.T) {

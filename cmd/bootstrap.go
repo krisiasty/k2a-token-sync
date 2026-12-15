@@ -582,29 +582,40 @@ func (t registrationTarget) report(out *steps, argocdNamespace, secretName strin
 // create is in the way of the self identity. It does nothing with --complete,
 // which does not provision the identity.
 //
-// If the objects cannot be read, it returns the error. With --print-downstream
-// it only prints a warning, because that credential may be limited on purpose.
+// A credential that may not read ClusterRoles gets a warning in every mode.
+// Provisioning still refuses to change a foreign ClusterRole, but only after
+// it has created the ServiceAccount. Any other read error stops bootstrap,
+// except with --print-downstream, which only prints a warning because it can
+// run with a limited credential.
 func checkSelfIdentity(
 	ctx context.Context, client kubernetes.Interface, cluster config.Cluster, out *steps, complete, printDownstream bool,
 ) error {
 	if complete {
 		return nil
 	}
-	err := downstream.CheckSelfIdentity(ctx, client, cluster.ServiceAccount.Namespace, cluster.SelfServiceAccountName)
+	self := cluster.SelfServiceAccountName
+	err := downstream.CheckSelfIdentity(ctx, client, cluster.ServiceAccount.Namespace, self)
 	switch {
 	case err == nil:
 		return nil
 	case downstream.IsSelfIdentityConflict(err):
 		return fmt.Errorf("%w.\n  Nothing has been changed", err)
+	case apierrors.IsForbidden(err):
+		out.warnf("could not check for an existing %s ClusterRole or ClusterRoleBinding: %v", self, err)
+		if printDownstream {
+			out.warnf("applying the manifest below replaces the rules of a ClusterRole with that name, " +
+				"whoever created it")
+		} else {
+			out.warnf("bootstrap still refuses to change a ClusterRole it did not create, but only after it " +
+				"has created the ServiceAccount")
+		}
+		return nil
 	case printDownstream:
-		out.warnf("could not check for an existing %s ClusterRole or ClusterRoleBinding: %v",
-			cluster.SelfServiceAccountName, err)
-		out.warnf("applying the manifest below replaces the rules of a ClusterRole with that name, " +
-			"whoever created it")
+		out.warnf("could not check for an existing %s ClusterRole or ClusterRoleBinding: %v", self, err)
 		return nil
 	default:
 		return fmt.Errorf("checking for an existing %s ClusterRole or ClusterRoleBinding: %w.\n  Nothing has been changed",
-			cluster.SelfServiceAccountName, err)
+			self, err)
 	}
 }
 

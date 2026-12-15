@@ -416,10 +416,15 @@ func EnsureSelfIdentity(ctx context.Context, client kubernetes.Interface, namesp
 		}
 	}
 
-	if _, err := EnsureClusterRoleBinding(ctx, client, name, name, namespace, name); err != nil {
-		return err
+	existing, err := client.RbacV1().ClusterRoleBindings().Get(ctx, name, metav1.GetOptions{})
+	switch {
+	case err == nil:
+		return selfBindingConflict(existing, namespace, name)
+	case !apierrors.IsNotFound(err):
+		return fmt.Errorf("getting clusterrolebinding %s: %w", name, err)
 	}
-	return nil
+	_, err = EnsureClusterRoleBinding(ctx, client, name, name, namespace, name)
+	return err
 }
 
 // updateOwnClusterRole replaces the rules of an existing ClusterRole, but only
@@ -508,13 +513,21 @@ func CheckSelfIdentity(ctx context.Context, client kubernetes.Interface, namespa
 	if err != nil {
 		return fmt.Errorf("getting clusterrolebinding %s: %w", name, err)
 	}
-	err = checkExistingBinding(binding, name, namespace, name)
+	return selfBindingConflict(binding, namespace, name)
+}
+
+// selfBindingConflict returns a conflict if an existing ClusterRoleBinding
+// cannot be used as the binding of the self identity. Both CheckSelfIdentity
+// and EnsureSelfIdentity use it, so they give the same advice.
+//
+// It does not reuse the error from checkExistingBinding. That error tells the
+// user to run --replace-binding, which only replaces ArgoCD's binding.
+func selfBindingConflict(binding *rbacv1.ClusterRoleBinding, namespace, name string) error {
+	err := checkExistingBinding(binding, name, namespace, name)
 	switch {
 	case err == nil:
 		return nil
 	case errors.Is(err, ErrRoleRefImmutable):
-		// --replace-binding only replaces ArgoCD's binding. The advice in the
-		// shared error would not help here, so this error gives its own.
 		return selfIdentityConflict(fmt.Sprintf("clusterrolebinding %s already exists but binds %q, not clusterrole %s. "+
 			"Bootstrap will not change it. Delete it if it is not needed, or choose a different name "+
 			"with --self-serviceaccount", name, binding.RoleRef.Name, name))

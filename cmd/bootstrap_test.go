@@ -382,30 +382,82 @@ func TestCheckSelfIdentityRefusesAForeignClusterRole(t *testing.T) {
 	}
 }
 
-// --print-downstream may run with a credential that cannot read ClusterRoles.
-// It must warn and carry on. The normal mode must return the API error, not
-// the refusal wording.
-func TestCheckSelfIdentityHandlesAnUnreadableCluster(t *testing.T) {
+// A foreign ClusterRoleBinding is refused in the same way as a foreign
+// ClusterRole. A refusal must not write anything.
+func TestCheckSelfIdentityRefusesAForeignBindingWithoutWriting(t *testing.T) {
 	t.Parallel()
 
-	var warnings bytes.Buffer
-	client := kubefake.NewSimpleClientset()
-	forbidSelfIdentityReads(client)
-	if err := checkSelfIdentity(context.Background(), client, selfIdentityTestCluster(), &steps{w: &warnings}, false, true); err != nil {
-		t.Fatalf("--print-downstream must go on when the check cannot read: %v", err)
+	binding := &rbacv1.ClusterRoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: "k2a-token-sync"},
+		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "k2a-token-sync"},
+		Subjects: []rbacv1.Subject{{
+			Kind: rbacv1.ServiceAccountKind, Name: "k2a-token-sync", Namespace: "k2a-token-sync",
+		}},
 	}
-	if !strings.Contains(warnings.String(), "warning") || !strings.Contains(warnings.String(), "replaces the rules") {
-		t.Errorf("no warning was printed: %q", warnings.String())
+	for _, printDownstream := range []bool{false, true} {
+		client := kubefake.NewSimpleClientset(binding)
+		err := checkSelfIdentity(context.Background(), client, selfIdentityTestCluster(), &steps{w: io.Discard},
+			false, printDownstream)
+		if err == nil || !strings.Contains(err.Error(), "not bound to serviceaccount kube-system/k2a-token-sync") ||
+			!strings.Contains(err.Error(), "Nothing has been changed") {
+			t.Errorf("printDownstream=%v: unexpected error: %v", printDownstream, err)
+		}
+		for _, a := range client.Actions() {
+			if a.GetVerb() != "get" {
+				t.Errorf("printDownstream=%v: a refused check made a %s call", printDownstream, a.GetVerb())
+			}
+		}
+	}
+}
+
+// A credential that cannot read ClusterRoles gets a warning in every mode.
+// Only --print-downstream says that applying the manifest overwrites a role.
+func TestCheckSelfIdentityWarnsWhenTheClusterRolesCannotBeRead(t *testing.T) {
+	t.Parallel()
+
+	for _, printDownstream := range []bool{false, true} {
+		var warnings bytes.Buffer
+		client := kubefake.NewSimpleClientset()
+		forbidSelfIdentityReads(client)
+		err := checkSelfIdentity(context.Background(), client, selfIdentityTestCluster(), &steps{w: &warnings},
+			false, printDownstream)
+		if err != nil {
+			t.Fatalf("printDownstream=%v: a forbidden read must only warn: %v", printDownstream, err)
+		}
+		if !strings.Contains(warnings.String(), "could not check") {
+			t.Errorf("printDownstream=%v: no warning was printed: %q", printDownstream, warnings.String())
+		}
+		if got := strings.Contains(warnings.String(), "replaces the rules"); got != printDownstream {
+			t.Errorf("printDownstream=%v: overwrite warning printed = %v: %q", printDownstream, got, warnings.String())
+		}
+	}
+}
+
+// Any other read error, such as a network failure, says nothing about a
+// conflict. --print-downstream must not suggest one.
+func TestCheckSelfIdentityReportsOtherReadErrorsAsThey(t *testing.T) {
+	t.Parallel()
+
+	newClient := func() *kubefake.Clientset {
+		client := kubefake.NewSimpleClientset()
+		client.PrependReactor("get", "clusterroles", func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, apierrors.NewServiceUnavailable("try later")
+		})
+		return client
 	}
 
-	client = kubefake.NewSimpleClientset()
-	forbidSelfIdentityReads(client)
-	err := checkSelfIdentity(context.Background(), client, selfIdentityTestCluster(), &steps{w: io.Discard}, false, false)
-	if err == nil || !apierrors.IsForbidden(err) {
-		t.Fatalf("the normal mode must return the API error, got: %v", err)
+	var warnings bytes.Buffer
+	err := checkSelfIdentity(context.Background(), newClient(), selfIdentityTestCluster(), &steps{w: &warnings}, false, true)
+	if err != nil {
+		t.Fatalf("--print-downstream must go on: %v", err)
 	}
-	if !strings.Contains(err.Error(), "checking for an existing k2a-token-sync ClusterRole") {
-		t.Errorf("the error does not say what failed: %v", err)
+	if strings.Contains(warnings.String(), "replaces the rules") || !strings.Contains(warnings.String(), "try later") {
+		t.Errorf("the warning must give the error and nothing more: %q", warnings.String())
+	}
+
+	err = checkSelfIdentity(context.Background(), newClient(), selfIdentityTestCluster(), &steps{w: io.Discard}, false, false)
+	if err == nil || !strings.Contains(err.Error(), "checking for an existing k2a-token-sync ClusterRole") {
+		t.Fatalf("the normal mode must stop and say what failed: %v", err)
 	}
 }
 
