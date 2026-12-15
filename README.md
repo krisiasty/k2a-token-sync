@@ -111,7 +111,7 @@ Two credentials exist per cluster, and they are not interchangeable.
 | | ArgoCD's credential | k2a-token-sync's credential |
 | --- | --- | --- |
 | Identity | `argocd-manager` in `kube-system` | `k2a-token-sync`, same namespace |
-| Permissions | `cluster-admin` — ArgoCD applies arbitrary manifests | four rules, see below |
+| Permissions | `spec.clusterRole`, default `cluster-admin` — ArgoCD applies manifests | five rules, see below |
 | Form | bound token (TokenRequest) | bound token (TokenRequest) |
 | Lifetime | `tokenTTL`, default 720h (30d) | `selfTokenTTL`, default 2160h (90d) |
 | Renewed | at half its granted life, ~15d | daily, or at half its granted life if that comes first |
@@ -122,13 +122,15 @@ Two credentials exist per cluster, and they are not interchangeable.
 
 **Why two.** k2a-token-sync never needs `cluster-admin`. Its own identity holds five rules: get and create ServiceAccounts,
 create `serviceaccounts/token`, get and create ClusterRoleBindings, get exactly one ConfigMap — `kube-root-ca.crt` — and
-`bind` on `cluster-admin` alone. That is enough to maintain ArgoCD's identity and read the cluster CA, and nothing else.
+`bind` on one role alone: the one ArgoCD's identity is bound to, `spec.clusterRole`, which defaults to `cluster-admin`.
+That is enough to maintain ArgoCD's identity and read the cluster CA, and nothing else.
 
 The last of those is the least obvious and the easiest to mistake for an escalation. Kubernetes refuses to create a
 binding granting permissions the creator does not hold, so without `bind` on the role it references, restoring a deleted
-`argocd-manager` binding is rejected on every pass. It grants nothing new in practice: minting a token for a
-`cluster-admin` ServiceAccount is already cluster-admin-equivalent, as the table above says. The `resourceNames`
-restriction to that one role is what keeps it that way — `bind` without it would permit granting *any* role to anyone.
+`argocd-manager` binding is rejected on every pass. It grants nothing new in practice: minting a token for
+`argocd-manager` already confers everything that role grants — cluster-admin-equivalent with the default. The
+`resourceNames` restriction to that one role is what keeps it that way — `bind` without it would permit granting *any*
+role to anyone.
 
 Reusing ArgoCD's token for both would be simpler and worse. k2a-token-sync would hold `cluster-admin` on every cluster
 permanently, and it would not even remove the permanence: a credential you can always renew *is* a permanent credential,
