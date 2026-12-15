@@ -167,6 +167,31 @@ func EnsureServiceAccount(ctx context.Context, client kubernetes.Interface, name
 // what is required rather than left to read a raw API error.
 var ErrRoleRefImmutable = errors.New("clusterrolebinding references a different role")
 
+// checkExistingBinding says why an existing binding cannot be used for
+// saNamespace/saName and clusterRole. It returns nil if the binding can be used.
+// EnsureClusterRoleBinding and CheckSelfIdentity both call it, so a dry run and
+// a real run give the same answer.
+//
+// It compares the role name only. The API server accepts only ClusterRole as
+// the kind of a ClusterRoleBinding's roleRef.
+func checkExistingBinding(existing *rbacv1.ClusterRoleBinding, clusterRole, saNamespace, saName string) error {
+	bindingName := existing.Name
+	if existing.RoleRef.Name != clusterRole {
+		return fmt.Errorf("%w: %s binds %q but this connection asks for %q. "+
+			"A roleRef is immutable, so the binding has to be replaced, and k2a-token-sync holds "+
+			"bind on %q alone — re-run 'k2a-token-sync bootstrap --replace-binding' for this cluster, "+
+			"which has the credentials for both. ArgoCD keeps working until its credential expires",
+			ErrRoleRefImmutable, bindingName, existing.RoleRef.Name, clusterRole, existing.RoleRef.Name)
+	}
+	for _, s := range existing.Subjects {
+		if s.Kind == rbacv1.ServiceAccountKind && s.Name == saName && s.Namespace == saNamespace {
+			return nil
+		}
+	}
+	return fmt.Errorf("clusterrolebinding %s does not include serviceaccount %s/%s; resolve manually",
+		bindingName, saNamespace, saName)
+}
+
 // EnsureClusterRoleBinding binds a ServiceAccount to a ClusterRole, creating the
 // binding if absent. An existing binding that points elsewhere is reported
 // rather than silently rewritten — that would be an unexpected privilege change.
@@ -177,24 +202,12 @@ var ErrRoleRefImmutable = errors.New("clusterrolebinding references a different 
 // when the cluster was provisioned. Both halves of the remedy therefore need
 // bootstrap, which is what the error says.
 func EnsureClusterRoleBinding(ctx context.Context, client kubernetes.Interface, bindingName, clusterRole, saNamespace, saName string) (bool, error) {
-	subject := clusterRoleBinding(bindingName, clusterRole, saNamespace, saName).Subjects[0]
-
 	existing, err := client.RbacV1().ClusterRoleBindings().Get(ctx, bindingName, metav1.GetOptions{})
 	if err == nil {
-		if existing.RoleRef.Name != clusterRole {
-			return false, fmt.Errorf("%w: %s binds %q but this connection asks for %q. "+
-				"A roleRef is immutable, so the binding has to be replaced, and k2a-token-sync holds "+
-				"bind on %q alone — re-run 'k2a-token-sync bootstrap --replace-binding' for this cluster, "+
-				"which has the credentials for both. ArgoCD keeps working until its credential expires",
-				ErrRoleRefImmutable, bindingName, existing.RoleRef.Name, clusterRole, existing.RoleRef.Name)
+		if err := checkExistingBinding(existing, clusterRole, saNamespace, saName); err != nil {
+			return false, err
 		}
-		for _, s := range existing.Subjects {
-			if s.Kind == subject.Kind && s.Name == subject.Name && s.Namespace == subject.Namespace {
-				return false, nil
-			}
-		}
-		return false, fmt.Errorf("clusterrolebinding %s does not include serviceaccount %s/%s; resolve manually",
-			bindingName, saNamespace, saName)
+		return false, nil
 	}
 	if !apierrors.IsNotFound(err) {
 		return false, fmt.Errorf("getting clusterrolebinding %s: %w", bindingName, err)
@@ -389,6 +402,15 @@ func EnsureSelfIdentity(ctx context.Context, client kubernetes.Interface, namesp
 			"the role it must be able to bind was never set", namespace, name)
 	}
 
+	// Look for a conflict before writing anything. A foreign binding to this
+	// role name would give the role's rules to its subjects as soon as the role
+	// exists. A failed read is not a conflict. The steps below make their own
+	// checks and report their own errors.
+	binding, err := inspectSelfIdentity(ctx, client, namespace, name)
+	if IsSelfIdentityConflict(err) {
+		return err
+	}
+
 	if _, err := EnsureServiceAccount(ctx, client, namespace, name); err != nil {
 		return err
 	}
@@ -403,10 +425,12 @@ func EnsureSelfIdentity(ctx context.Context, client kubernetes.Interface, namesp
 		}
 	}
 
-	if _, err := EnsureClusterRoleBinding(ctx, client, name, name, namespace, name); err != nil {
-		return err
+	// The check above already accepted a binding that exists.
+	if binding != nil {
+		return nil
 	}
-	return nil
+	_, err = EnsureClusterRoleBinding(ctx, client, name, name, namespace, name)
+	return err
 }
 
 // updateOwnClusterRole replaces the rules of an existing ClusterRole, but only
@@ -432,12 +456,7 @@ func updateOwnClusterRole(ctx context.Context, client kubernetes.Interface, role
 		return fmt.Errorf("getting clusterrole %s: %w", role.Name, err)
 	}
 	if !isManaged(existing.Labels) {
-		return fmt.Errorf("clusterrole %s already exists but was not created by k2a-token-sync: it does not have "+
-			"the label app.kubernetes.io/managed-by=k2a-token-sync. Bootstrap will not change it, because that would "+
-			"give k2a-token-sync's permissions to whatever is bound to it. If k2a-token-sync chart 0.8.0 or 0.9.0 was "+
-			"installed on this cluster, the chart created it: upgrade the chart, delete clusterrole and "+
-			"clusterrolebinding %s if they still exist, and run bootstrap again. Otherwise, choose a different name "+
-			"with --self-serviceaccount", role.Name, role.Name)
+		return errForeignClusterRole(role.Name)
 	}
 
 	role = role.DeepCopy()
@@ -446,6 +465,130 @@ func updateOwnClusterRole(ctx context.Context, client kubernetes.Interface, role
 		return fmt.Errorf("updating clusterrole %s: %w", role.Name, err)
 	}
 	return nil
+}
+
+// selfIdentityConflict is the error for an existing object that stops bootstrap
+// from provisioning the self identity. Use IsSelfIdentityConflict to tell it
+// apart from an API error, such as a failed read.
+type selfIdentityConflict string
+
+func (e selfIdentityConflict) Error() string { return string(e) }
+
+// IsSelfIdentityConflict reports whether err says that an existing object
+// blocks the self identity, as opposed to a failed API call.
+func IsSelfIdentityConflict(err error) bool {
+	var c selfIdentityConflict
+	return errors.As(err, &c)
+}
+
+// errForeignClusterRole is the error for a ClusterRole that k2a-token-sync did not create.
+func errForeignClusterRole(name string) error {
+	return selfIdentityConflict(fmt.Sprintf("clusterrole %s already exists but was not created by k2a-token-sync: "+
+		"it does not have the label app.kubernetes.io/managed-by=k2a-token-sync. Bootstrap will not change it, "+
+		"because that would give k2a-token-sync's permissions to whatever is bound to it. If k2a-token-sync chart "+
+		"0.8.0 or 0.9.0 was installed on this cluster, the chart created it: upgrade the chart, delete clusterrole "+
+		"and clusterrolebinding %s if they still exist, and run bootstrap again. Otherwise, choose a different "+
+		"name with --self-serviceaccount", name, name))
+}
+
+// CheckSelfIdentity reads the ClusterRole and ClusterRoleBinding that have the
+// same name as the self ServiceAccount. It returns an error if EnsureSelfIdentity
+// would refuse to use them. It never writes.
+//
+// Bootstrap calls it before it provisions anything. EnsureSelfIdentity makes
+// the same checks, but a dry run never gets that far.
+//
+// A refusal satisfies IsSelfIdentityConflict. Any other error means a read
+// failed, for example because the credential may not read ClusterRoles. It
+// reads both objects even if one read fails, so it still finds a conflict in
+// the other. It reports a failed read only when it found no conflict.
+//
+// The ClusterRole must have the managed-by label. The binding does not need
+// it. It is safe to reuse when it has the right role and no subject except the
+// self ServiceAccount. 'remove' leaves a binding without the label alone.
+func CheckSelfIdentity(ctx context.Context, client kubernetes.Interface, namespace, name string) error {
+	_, err := inspectSelfIdentity(ctx, client, namespace, name)
+	return err
+}
+
+// inspectSelfIdentity does the work of CheckSelfIdentity. It also returns the
+// binding if one exists and can be used, so EnsureSelfIdentity does not have
+// to read it again.
+func inspectSelfIdentity(
+	ctx context.Context, client kubernetes.Interface, namespace, name string,
+) (*rbacv1.ClusterRoleBinding, error) {
+	var roleErr, bindingErr error
+
+	role, err := client.RbacV1().ClusterRoles().Get(ctx, name, metav1.GetOptions{})
+	switch {
+	case err == nil:
+		if !isManaged(role.Labels) {
+			return nil, errForeignClusterRole(name)
+		}
+	case !apierrors.IsNotFound(err):
+		roleErr = fmt.Errorf("getting clusterrole %s: %w", name, err)
+	}
+
+	binding, err := client.RbacV1().ClusterRoleBindings().Get(ctx, name, metav1.GetOptions{})
+	switch {
+	case err == nil:
+		if err := selfBindingConflict(binding, namespace, name); err != nil {
+			return nil, err
+		}
+	case apierrors.IsNotFound(err):
+		binding = nil
+	default:
+		binding = nil
+		bindingErr = fmt.Errorf("getting clusterrolebinding %s: %w", name, err)
+	}
+
+	// Report the read error that matters most. A permission error is expected
+	// with a limited credential, but a timeout or a server error is not, so it
+	// must not be hidden behind one. Not using errors.Join here: IsForbidden
+	// would find the permission error inside it.
+	switch {
+	case roleErr != nil && !apierrors.IsForbidden(roleErr):
+		return binding, roleErr
+	case bindingErr != nil && !apierrors.IsForbidden(bindingErr):
+		return binding, bindingErr
+	case roleErr != nil:
+		return binding, roleErr
+	default:
+		return binding, bindingErr
+	}
+}
+
+// selfBindingConflict returns a conflict if an existing ClusterRoleBinding
+// cannot be used as the binding of the self identity. Both CheckSelfIdentity
+// and EnsureSelfIdentity use it, so they give the same advice.
+//
+// It does not reuse the error from checkExistingBinding. That error tells the
+// user to run --replace-binding, which only replaces ArgoCD's binding.
+func selfBindingConflict(binding *rbacv1.ClusterRoleBinding, namespace, name string) error {
+	err := checkExistingBinding(binding, name, namespace, name)
+	switch {
+	case err == nil:
+		// Every subject of the binding gets the rules of the self ClusterRole.
+		// Those rules can mint a token for the ArgoCD ServiceAccount, so no
+		// other subject may be in the list.
+		for _, sub := range binding.Subjects {
+			if sub.Kind != rbacv1.ServiceAccountKind || sub.Name != name || sub.Namespace != namespace {
+				return selfIdentityConflict(fmt.Sprintf("clusterrolebinding %s already exists and also binds %s %q. "+
+					"Bootstrap will not change it, because that subject would get k2a-token-sync's permissions. "+
+					"Remove the other subjects or delete the binding, or choose a different name "+
+					"with --self-serviceaccount", name, sub.Kind, sub.Name))
+			}
+		}
+		return nil
+	case errors.Is(err, ErrRoleRefImmutable):
+		return selfIdentityConflict(fmt.Sprintf("clusterrolebinding %s already exists but binds %q, not clusterrole %s. "+
+			"Bootstrap will not change it. Delete it if it is not needed, or choose a different name "+
+			"with --self-serviceaccount", name, binding.RoleRef.Name, name))
+	default:
+		return selfIdentityConflict(fmt.Sprintf("clusterrolebinding %s already exists but is not bound to "+
+			"serviceaccount %s/%s. Bootstrap will not change it. Delete it if it is not needed, or choose a "+
+			"different name with --self-serviceaccount", name, namespace, name))
+	}
 }
 
 // ClusterCA reads the API server CA bundle from the kube-root-ca.crt ConfigMap.
