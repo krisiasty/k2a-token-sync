@@ -285,9 +285,9 @@ func TestEnsureSelfIdentityGrantsOnlyWhatIsNeeded(t *testing.T) {
 	}
 }
 
-// Re-running bootstrap is how a release that changes the downstream rules is
-// rolled out, so a ClusterRole this tool created earlier must be brought up to
-// date rather than refused.
+// Running bootstrap again is how a new release delivers changed downstream
+// rules. A ClusterRole that k2a-token-sync created earlier must therefore be
+// updated, not refused.
 func TestEnsureSelfIdentityUpdatesItsOwnClusterRole(t *testing.T) {
 	t.Parallel()
 
@@ -315,12 +315,12 @@ func TestEnsureSelfIdentityUpdatesItsOwnClusterRole(t *testing.T) {
 	}
 }
 
-// The collision from issue #116: k2a-token-sync charts 0.8.0 and 0.9.0 rendered
-// a ClusterRole and ClusterRoleBinding named after the release, which is also
-// the default --self-serviceaccount. Bootstrapping the cluster the chart runs on
-// used to rewrite that ClusterRole with selfRules — and the chart's binding
-// still pointed it at the controller's own ServiceAccount, which became
-// cluster-admin-equivalent there before the binding check failed.
+// Issue #116: charts 0.8.0 and 0.9.0 created a ClusterRole and
+// ClusterRoleBinding with the same name as the default --self-serviceaccount.
+// Running bootstrap against the cluster the chart was installed on replaced
+// the chart's rules with selfRules. The chart's binding still pointed at the
+// controller's own ServiceAccount, so the controller gained near-cluster-admin
+// permissions before bootstrap failed on the binding.
 func TestEnsureSelfIdentityRefusesAClusterRoleItDidNotCreate(t *testing.T) {
 	t.Parallel()
 

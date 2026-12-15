@@ -409,34 +409,35 @@ func EnsureSelfIdentity(ctx context.Context, client kubernetes.Interface, namesp
 	return nil
 }
 
-// updateOwnClusterRole rewrites an existing ClusterRole with role's rules, but
-// only if k2a-token-sync created it.
+// updateOwnClusterRole replaces the rules of an existing ClusterRole, but only
+// if k2a-token-sync created it.
 //
-// Updating a ClusterRole changes what every subject bound to it may do, and
-// the binding is not ours to inspect at this point. A ClusterRole of the same
-// name created by somebody else is bound to somebody else, so rewriting it would
-// hand k2a-token-sync's permissions — minting tokens for any ServiceAccount, bind
-// on the ArgoCD role — to whoever that is. k2a-token-sync charts 0.8.0 and 0.9.0
-// did exactly this on a cluster that is also managed by k2a-token-sync: its
-// ClusterRole carried the release name, which is also the default
-// --self-serviceaccount, so bootstrapping that cluster made the controller's own
-// ServiceAccount cluster-admin-equivalent there before failing on the binding.
+// Changing a ClusterRole changes the permissions of every subject bound to it.
+// If someone else created a ClusterRole with this name, it is bound to their
+// subjects, and rewriting it would give those subjects k2a-token-sync's
+// permissions. Those permissions include minting a token for any
+// ServiceAccount, so they are close to cluster-admin.
 //
-// The check is made on the object being replaced, and the update carries its
-// resourceVersion, so a change made between the two is refused as a conflict
-// rather than overwritten unseen.
+// This happened with charts 0.8.0 and 0.9.0 (issue #116). Their ClusterRole
+// had the same name as the default --self-serviceaccount. Running bootstrap
+// against the cluster the chart was installed on gave these permissions to the
+// controller's own ServiceAccount.
+//
+// The update includes the resourceVersion of the object that was checked. If
+// the object changes between the check and the update, the API server rejects
+// the update instead of overwriting the change.
 func updateOwnClusterRole(ctx context.Context, client kubernetes.Interface, role *rbacv1.ClusterRole) error {
 	existing, err := client.RbacV1().ClusterRoles().Get(ctx, role.Name, metav1.GetOptions{})
 	if err != nil {
 		return fmt.Errorf("getting clusterrole %s: %w", role.Name, err)
 	}
 	if !isManaged(existing.Labels) {
-		return fmt.Errorf("clusterrole %s already exists and was not created by k2a-token-sync — it lacks the "+
-			"managed-by label k2a-token-sync puts on everything it creates — so it is left alone: rewriting it would "+
-			"give k2a-token-sync's permissions to whatever it is bound to. If k2a-token-sync chart 0.8.0 or 0.9.0 is "+
-			"installed on this cluster, it rendered this name: upgrade the chart, delete clusterrole and "+
-			"clusterrolebinding %s if they remain, and re-run bootstrap. Otherwise choose another name with "+
-			"--self-serviceaccount", role.Name, role.Name)
+		return fmt.Errorf("clusterrole %s already exists but was not created by k2a-token-sync: it does not have "+
+			"the label app.kubernetes.io/managed-by=k2a-token-sync. Bootstrap will not change it, because that would "+
+			"give k2a-token-sync's permissions to whatever is bound to it. If k2a-token-sync chart 0.8.0 or 0.9.0 was "+
+			"installed on this cluster, the chart created it: upgrade the chart, delete clusterrole and "+
+			"clusterrolebinding %s if they still exist, and run bootstrap again. Otherwise, choose a different name "+
+			"with --self-serviceaccount", role.Name, role.Name)
 	}
 
 	role = role.DeepCopy()

@@ -160,13 +160,13 @@ jobs:
             exit 1
           fi
 
-      # Cluster-scoped names are shared with everything else in the cluster,
-      # including what `bootstrap` installs there when this cluster is also one
-      # k2a-token-sync manages. Charts 0.8.0-0.9.0 named their ClusterRole and binding
-      # after the release — which is also the default --self-serviceaccount — so
-      # the two overwrote each other (issue #116). The bootstrap names are read
-      # from the flag defaults rather than restated, so a changed default is
-      # checked by itself.
+      # ClusterRole and ClusterRoleBinding names must be unique across the
+      # whole cluster. If k2a-token-sync also manages the cluster it runs on,
+      # `bootstrap` creates its own ClusterRole and ClusterRoleBindings there.
+      # Charts 0.8.0 and 0.9.0 used one of the same names, so the chart and
+      # bootstrap overwrote each other (issue #116). This step fails if any
+      # chart name matches a bootstrap name. It reads the bootstrap defaults
+      # from cmd/bootstrap.go, so it stays correct if a default changes.
       - name: the chart's cluster-scoped names do not collide with bootstrap's
         run: |
           set -euo pipefail
@@ -176,8 +176,8 @@ jobs:
             echo "::error::could not read the bootstrap ServiceAccount defaults from cmd/bootstrap.go"
             exit 1
           fi
-          # Mirrors downstream.IdentityObjects: the self ClusterRole and binding
-          # are both named after the self ServiceAccount.
+          # These match downstream.IdentityObjects: the self ClusterRole and its
+          # binding both use the self ServiceAccount's name.
           bootstrap_names=("ClusterRole/${self}" "ClusterRoleBinding/${self}" "ClusterRoleBinding/${argocd}-role-binding")
 
           rendered=$(helm template k2a-token-sync charts/k2a-token-sync \
