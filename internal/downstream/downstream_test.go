@@ -3,6 +3,7 @@ package downstream
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -281,6 +282,91 @@ func TestEnsureSelfIdentityGrantsOnlyWhatIsNeeded(t *testing.T) {
 	// Idempotent: this runs on the bootstrap path and must tolerate re-runs.
 	if err := EnsureSelfIdentity(ctx, client, "kube-system", "k2a-token-sync", clusterAdminRole); err != nil {
 		t.Fatalf("second EnsureSelfIdentity returned unexpected error: %v", err)
+	}
+}
+
+// When a new release changes the downstream rules, users run bootstrap again
+// to apply them. Bootstrap must then update the ClusterRole it created
+// earlier, not refuse to change it.
+func TestEnsureSelfIdentityUpdatesItsOwnClusterRole(t *testing.T) {
+	t.Parallel()
+
+	stale := &rbacv1.ClusterRole{
+		ObjectMeta: metav1.ObjectMeta{Name: "k2a-token-sync", Labels: ManagedByLabel},
+		Rules: []rbacv1.PolicyRule{{
+			APIGroups: []string{""},
+			Resources: []string{"serviceaccounts"},
+			Verbs:     []string{"get"},
+		}},
+	}
+	client := fake.NewSimpleClientset(stale)
+	ctx := context.Background()
+
+	if err := EnsureSelfIdentity(ctx, client, "kube-system", "k2a-token-sync", clusterAdminRole); err != nil {
+		t.Fatalf("EnsureSelfIdentity returned unexpected error: %v", err)
+	}
+
+	role, err := client.RbacV1().ClusterRoles().Get(ctx, "k2a-token-sync", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("getting clusterrole: %v", err)
+	}
+	if !reflect.DeepEqual(role.Rules, selfRules(clusterAdminRole)) {
+		t.Errorf("clusterrole rules were not updated:\n got %+v\nwant %+v", role.Rules, selfRules(clusterAdminRole))
+	}
+}
+
+// Issue #116: charts 0.8.0 and 0.9.0 created a ClusterRole and
+// ClusterRoleBinding with the same name as the default --self-serviceaccount.
+// Running bootstrap against the cluster the chart was installed on replaced
+// the chart's rules with selfRules. The chart's binding still pointed at the
+// controller's own ServiceAccount, so the controller gained near-cluster-admin
+// permissions before bootstrap failed on the binding.
+func TestEnsureSelfIdentityRefusesAClusterRoleItDidNotCreate(t *testing.T) {
+	t.Parallel()
+
+	chartRules := []rbacv1.PolicyRule{{
+		APIGroups:     []string{"apiextensions.k8s.io"},
+		Resources:     []string{"customresourcedefinitions"},
+		ResourceNames: []string{"clusterconnections.k2a-token-sync.io"},
+		Verbs:         []string{"get"},
+	}}
+	foreign := &rbacv1.ClusterRole{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:   "k2a-token-sync",
+			Labels: map[string]string{"app.kubernetes.io/managed-by": "Helm"},
+		},
+		Rules: chartRules,
+	}
+	binding := &rbacv1.ClusterRoleBinding{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:   "k2a-token-sync",
+			Labels: map[string]string{"app.kubernetes.io/managed-by": "Helm"},
+		},
+		RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "k2a-token-sync"},
+		Subjects: []rbacv1.Subject{{
+			Kind: rbacv1.ServiceAccountKind, Name: "k2a-token-sync", Namespace: "k2a-token-sync",
+		}},
+	}
+	client := fake.NewSimpleClientset(foreign, binding)
+	ctx := context.Background()
+
+	err := EnsureSelfIdentity(ctx, client, "kube-system", "k2a-token-sync", clusterAdminRole)
+	if err == nil {
+		t.Fatal("EnsureSelfIdentity rewrote a ClusterRole it did not create")
+	}
+	if !strings.Contains(err.Error(), "not created by k2a-token-sync") {
+		t.Errorf("error does not explain the refusal: %v", err)
+	}
+
+	role, err := client.RbacV1().ClusterRoles().Get(ctx, "k2a-token-sync", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("getting clusterrole: %v", err)
+	}
+	if !reflect.DeepEqual(role.Rules, chartRules) {
+		t.Errorf("the foreign clusterrole was modified: rules are now %+v", role.Rules)
+	}
+	if role.Labels["app.kubernetes.io/managed-by"] != "Helm" {
+		t.Errorf("the foreign clusterrole's labels were modified: %v", role.Labels)
 	}
 }
 

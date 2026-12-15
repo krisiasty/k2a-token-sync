@@ -122,10 +122,18 @@ subjects:
 # lets every authenticated identity read the same schema through /openapi, so
 # this grants access to nothing that was not already reachable. What it buys is
 # a stable API and no dependency on an OpenAPI naming convention.
+#
+# The "-crd-reader" suffix prevents a name clash. ClusterRole and
+# ClusterRoleBinding names must be unique across the whole cluster. If
+# k2a-token-sync also manages the cluster it runs on, `bootstrap` creates its
+# own ClusterRole and ClusterRoleBinding there, named after
+# --self-serviceaccount. That flag defaults to "k2a-token-sync", which is also
+# the documented release name. Without the suffix, the chart and bootstrap
+# would write to the same two objects and overwrite each other's permissions.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: {{ $name }}
+  name: {{ $name }}-crd-reader
   labels:
     {{- include "k2a-token-sync.labels" . | nindent 4 }}
 rules:
@@ -137,13 +145,13 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: {{ $name }}
+  name: {{ $name }}-crd-reader
   labels:
     {{- include "k2a-token-sync.labels" . | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: {{ $name }}
+  name: {{ $name }}-crd-reader
 subjects:
   - kind: ServiceAccount
     name: {{ $name }}
