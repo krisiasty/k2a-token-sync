@@ -160,6 +160,43 @@ jobs:
             exit 1
           fi
 
+      # Cluster-scoped names are shared with everything else in the cluster,
+      # including what `bootstrap` installs there when this cluster is also one
+      # k2a-token-sync manages. Charts 0.8.0-0.9.0 named their ClusterRole and binding
+      # after the release — which is also the default --self-serviceaccount — so
+      # the two overwrote each other (issue #116). The bootstrap names are read
+      # from the flag defaults rather than restated, so a changed default is
+      # checked by itself.
+      - name: the chart's cluster-scoped names do not collide with bootstrap's
+        run: |
+          set -euo pipefail
+          self=$(sed -n 's/.*fs\.String("self-serviceaccount", "\([^"]*\)".*/\1/p' cmd/bootstrap.go)
+          argocd=$(sed -n 's/.*fs\.String("serviceaccount", "\([^"]*\)".*/\1/p' cmd/bootstrap.go)
+          if [ -z "${self}" ] || [ -z "${argocd}" ]; then
+            echo "::error::could not read the bootstrap ServiceAccount defaults from cmd/bootstrap.go"
+            exit 1
+          fi
+          # Mirrors downstream.IdentityObjects: the self ClusterRole and binding
+          # are both named after the self ServiceAccount.
+          bootstrap_names=("ClusterRole/${self}" "ClusterRoleBinding/${self}" "ClusterRoleBinding/${argocd}-role-binding")
+
+          rendered=$(helm template k2a-token-sync charts/k2a-token-sync \
+            --namespace k2a-token-sync --set "image.tag=${TAG}")
+          chart_names=$(awk '
+            /^kind: / { kind = $2; next }
+            /^  name: / && (kind == "ClusterRole" || kind == "ClusterRoleBinding") { print kind "/" $2; kind = "" }
+          ' <<<"${rendered}")
+          if [ -z "${chart_names}" ]; then
+            echo "::error::found no cluster-scoped objects in the render; this check has stopped checking"
+            exit 1
+          fi
+          for name in "${bootstrap_names[@]}"; do
+            if grep -qxF "${name}" <<<"${chart_names}"; then
+              echo "::error::the chart renders ${name}, which bootstrap also creates on a cluster it manages"
+              exit 1
+            fi
+          done
+
       # The schema now ships separately, so nothing above would notice it going
       # missing — which is the same gap the check above exists to close.
       - name: the crds chart ships the schema, and protects it

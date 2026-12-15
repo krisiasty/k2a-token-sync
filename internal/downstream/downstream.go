@@ -398,13 +398,51 @@ func EnsureSelfIdentity(ctx context.Context, client kubernetes.Interface, namesp
 		if !apierrors.IsAlreadyExists(err) {
 			return fmt.Errorf("creating clusterrole %s: %w", name, err)
 		}
-		if _, err := client.RbacV1().ClusterRoles().Update(ctx, role, metav1.UpdateOptions{}); err != nil {
-			return fmt.Errorf("updating clusterrole %s: %w", name, err)
+		if err := updateOwnClusterRole(ctx, client, role); err != nil {
+			return err
 		}
 	}
 
 	if _, err := EnsureClusterRoleBinding(ctx, client, name, name, namespace, name); err != nil {
 		return err
+	}
+	return nil
+}
+
+// updateOwnClusterRole rewrites an existing ClusterRole with role's rules, but
+// only if k2a-token-sync created it.
+//
+// Updating a ClusterRole changes what every subject bound to it may do, and
+// the binding is not ours to inspect at this point. A ClusterRole of the same
+// name created by somebody else is bound to somebody else, so rewriting it would
+// hand k2a-token-sync's permissions — minting tokens for any ServiceAccount, bind
+// on the ArgoCD role — to whoever that is. k2a-token-sync charts 0.8.0 and 0.9.0
+// did exactly this on a cluster that is also managed by k2a-token-sync: its
+// ClusterRole carried the release name, which is also the default
+// --self-serviceaccount, so bootstrapping that cluster made the controller's own
+// ServiceAccount cluster-admin-equivalent there before failing on the binding.
+//
+// The check is made on the object being replaced, and the update carries its
+// resourceVersion, so a change made between the two is refused as a conflict
+// rather than overwritten unseen.
+func updateOwnClusterRole(ctx context.Context, client kubernetes.Interface, role *rbacv1.ClusterRole) error {
+	existing, err := client.RbacV1().ClusterRoles().Get(ctx, role.Name, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("getting clusterrole %s: %w", role.Name, err)
+	}
+	if !isManaged(existing.Labels) {
+		return fmt.Errorf("clusterrole %s already exists and was not created by k2a-token-sync — it lacks the "+
+			"managed-by label k2a-token-sync puts on everything it creates — so it is left alone: rewriting it would "+
+			"give k2a-token-sync's permissions to whatever it is bound to. If k2a-token-sync chart 0.8.0 or 0.9.0 is "+
+			"installed on this cluster, it rendered this name: upgrade the chart, delete clusterrole and "+
+			"clusterrolebinding %s if they remain, and re-run bootstrap. Otherwise choose another name with "+
+			"--self-serviceaccount", role.Name, role.Name)
+	}
+
+	role = role.DeepCopy()
+	role.ResourceVersion = existing.ResourceVersion
+	if _, err := client.RbacV1().ClusterRoles().Update(ctx, role, metav1.UpdateOptions{}); err != nil {
+		return fmt.Errorf("updating clusterrole %s: %w", role.Name, err)
 	}
 	return nil
 }

@@ -159,11 +159,13 @@ cluster again — the `kubectl get ccon` output will say `CredentialExpired` rat
 **Revocation.** `TokenRequest` tokens cannot be revoked individually. Deleting the ServiceAccount invalidates all of its
 tokens, which is the only lever, and for its own identity implies bootstrapping again.
 
-**One nuance worth knowing.** RBAC's escalation check means its own identity cannot create the `argocd-manager`
-cluster-admin binding: creating a binding requires holding the role's permissions or `bind` on it, and it has neither. In
-steady state the binding already exists and is only read, so this never comes up. If someone deletes it, reconciliation
-fails with *"attempting to grant RBAC permissions not currently held"* until bootstrap is re-run. That is the escalation
-check working exactly as intended, and a confusing error to meet cold.
+**One nuance worth knowing.** Restoring a deleted `argocd-manager` binding is the one thing that leans on `bind`, and
+it has two edges. A cluster bootstrapped before v0.14.0, which added that rule, does not hold it: if something deletes
+the binding there, every pass fails with *"attempting to grant RBAC permissions not currently held"* until bootstrap is
+re-run, which updates the ClusterRole in place — see [Upgrading](#upgrading). And `bind` names the role the cluster was
+bootstrapped with and no other, so the binding can be restored but never repointed: a changed `spec.clusterRole` is a
+bootstrap job, described under [Changing the role afterwards](#changing-the-role-afterwards). Both are the escalation
+check working exactly as intended, and confusing errors to meet cold.
 
 ## Prerequisites
 
@@ -414,6 +416,25 @@ k2a-token-sync bootstrap --cluster standalone-1 \
 Re-running is safe on a cluster already in service — it is idempotent, updates the ClusterRole in place, and issues a
 fresh credential. Until it is run, the cluster keeps working; what it loses is the ability to restore ArgoCD's identity
 if something deletes it, which is the `bind` permission described under [Credentials](#credentials).
+
+**Chart 0.9.1 renames its ClusterRole, and the cluster k2a-token-sync runs on may need bootstrap again.** Charts
+0.8.0 and 0.9.0 named their ClusterRole and ClusterRoleBinding after the release, `k2a-token-sync` — the names
+`bootstrap` gives the downstream identity's own role and binding. On a cluster that k2a-token-sync both runs on and
+manages, such as one ArgoCD registers by name rather than as `in-cluster`, they were one pair of objects with two
+owners. Depending on which was applied last, the downstream identity lost its permissions, or the controller's own
+ServiceAccount gained them. 0.9.1 names its pair `<release>-crd-reader`.
+
+If you never applied chart 0.8.0 or 0.9.0, or no ClusterConnection points at the cluster k2a-token-sync runs on, there
+is nothing to do. Otherwise, after upgrading the chart, delete both objects on that cluster whatever they now contain
+and re-run `bootstrap` for its connection, which recreates them as they should be:
+
+```bash
+kubectl delete clusterrolebinding,clusterrole k2a-token-sync --ignore-not-found
+k2a-token-sync bootstrap --cluster <name> --endpoint <endpoint> --from-kubeconfig <admin.kubeconfig>
+```
+
+Bootstrap does not repair them on its own, and that is deliberate: it refuses to rewrite a ClusterRole it did not create,
+or to add itself to a binding that names another subject. ArgoCD keeps working in between, on the credential it holds.
 
 **Name the version.** `image.tag` has no default, so an upgrade that omits it fails to render rather than quietly
 keeping the running one. That is deliberate, and it is why `--reuse-values` is the wrong habit here: the version you are
@@ -854,6 +875,58 @@ both define the same context name for different clusters.
 The credential never passes through your terminal — it goes from the downstream cluster into k2a-token-sync's namespace
 directly. Progress goes to stderr, so `--print` can send the manifest to stdout without anything else in the way.
 
+### What bootstrap leaves behind
+
+Bootstrap installs five objects in each managed cluster. Their names come from its flags; with the defaults:
+
+| # | Kind | Default name | Named after | Purpose |
+| --- | --- | --- | --- | --- |
+| 1 | ServiceAccount | `kube-system/argocd-manager` | `--serviceaccount` | ArgoCD's identity |
+| 2 | ClusterRoleBinding | `argocd-manager-role-binding` | `--serviceaccount` | #1 → `--cluster-role` |
+| 3 | ServiceAccount | `kube-system/k2a-token-sync` | `--self-serviceaccount` | k2a-token-sync's identity |
+| 4 | ClusterRole | `k2a-token-sync` | `--self-serviceaccount` | the five rules under [Credentials](#credentials) |
+| 5 | ClusterRoleBinding | `k2a-token-sync` | `--self-serviceaccount` | #3 → #4 |
+
+Both ServiceAccounts live in `--serviceaccount-namespace`, `kube-system` by default, and `--cluster-role` defaults to
+`cluster-admin`. Every object carries `app.kubernetes.io/managed-by: k2a-token-sync`, and `--print-downstream` writes
+exactly these five. On the cluster running ArgoCD, bootstrap writes three more: the `<name>-credentials` Secret,
+ArgoCD's cluster Secret, and the ClusterConnection.
+
+From then on k2a-token-sync reaches the cluster with #3's token, and on every pass it puts back what is missing — but
+never edits what is there:
+
+| # | Object | What k2a-token-sync does on every pass |
+| --- | --- | --- |
+| 1 | `argocd-manager` ServiceAccount | recreates it if deleted, then reissues ArgoCD's token |
+| 2 | `argocd-manager-role-binding` | recreates it if deleted; a changed role or subject is reported, not fixed |
+| 3 | `k2a-token-sync` ServiceAccount | nothing |
+| 4 | `k2a-token-sync` ClusterRole | nothing |
+| 5 | `k2a-token-sync` ClusterRoleBinding | nothing |
+
+Reissuing after #1 is recreated is not optional: a new ServiceAccount has a new UID, and every token bound to the old
+one, ArgoCD's included, stopped authenticating when it was deleted. A binding to a different role is reported with the
+bootstrap command that replaces it, as [Changing the role afterwards](#changing-the-role-afterwards) describes; one
+that no longer names `argocd-manager` is reported for a person to resolve.
+
+The tokens are the moving part: its own, for #3, renewed as the [Credentials](#credentials) table describes, and
+ArgoCD's, for #1, minted when due. A TokenRequest stores nothing in the managed cluster, so neither changes an object
+there.
+
+**Why it leaves its own identity alone.** It cannot change it. The five rules grant `update` on nothing, and nothing on
+ClusterRoles but `bind` on ArgoCD's role. Nor could it recover from losing one: without #3 its token stops
+authenticating, and without #4 or #5 the token is authorised for nothing. Only administrative credentials change them:
+
+- re-running `bootstrap` updates #4's rules in place when a release changes them — but only if #4 carries the label
+  above, so a ClusterRole of the same name that something else created is refused rather than rewritten;
+- `bootstrap --replace-binding` deletes and recreates #2 when `--cluster-role` changes;
+- [`remove`](#removing-a-cluster) deletes all five, skipping any without the label.
+
+**Repair means recreating, not reverting.** Even #1 and #2 are put back only when absent. An object edited in place — a
+binding pointing somewhere else, a role with different rules — stays that way until a person runs bootstrap, so two
+writers sharing one of these names never settle it between themselves. That is why the chart names its own
+cluster-scoped pair `<release>-crd-reader`: on the cluster k2a-token-sync runs on, which can also be one it manages, the
+two sets must not overlap. See [Security notes](#security-notes).
+
 ### Modes
 
 | Mode | Downstream identities and RBAC | Stores the credential | ClusterConnection |
@@ -943,7 +1016,10 @@ same contract:
 - write `<name>-credentials` in k2a-token-sync's namespace with keys `token`, `ca.crt` and `expires-at`.
 
 `expires-at` is RFC 3339 and may be omitted; the deadline is then treated as unknown and replaced with a known one at the
-next renewal. That contract is worth implementing wherever your clusters are built, so a new cluster arrives ready and no
+next renewal. Label the ClusterRole `app.kubernetes.io/managed-by: k2a-token-sync` if `bootstrap` should ever update its
+rules later: without the label, bootstrap treats it as someone else's and refuses to touch it.
+
+That contract is worth implementing wherever your clusters are built, so a new cluster arrives ready and no
 administrative credential ever moves.
 
 ### Never manage the credential Secrets declaratively
@@ -1169,7 +1245,8 @@ state lives: conditions and `lastAction` remain authoritative for how a connecti
 ## Security notes
 
 k2a-token-sync holds exactly one cluster-scoped permission on the cluster it runs in: `get` on the
-ClusterConnection CRD, named explicitly by `resourceNames`. Everything else is namespaced — its objects live in
+ClusterConnection CRD, named explicitly by `resourceNames`, through a ClusterRole and binding both named
+`<release>-crd-reader`. Everything else is namespaced — its objects live in
 its own namespace and only that namespace is listed, so a Role suffices. In that namespace it also holds
 `create` on Events, and only `create`: each one is a new object, and it neither reads them back nor aggregates
 them into a series.
