@@ -285,9 +285,9 @@ func TestEnsureSelfIdentityGrantsOnlyWhatIsNeeded(t *testing.T) {
 	}
 }
 
-// Running bootstrap again is how a new release delivers changed downstream
-// rules. A ClusterRole that k2a-token-sync created earlier must therefore be
-// updated, not refused.
+// When a new release changes the downstream rules, users run bootstrap again
+// to apply them. Bootstrap must then update the ClusterRole it created
+// earlier, not refuse to change it.
 func TestEnsureSelfIdentityUpdatesItsOwnClusterRole(t *testing.T) {
 	t.Parallel()
 
