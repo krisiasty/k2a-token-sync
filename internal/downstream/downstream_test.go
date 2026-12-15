@@ -429,7 +429,18 @@ func TestCheckSelfIdentity(t *testing.T) {
 					ObjectMeta: helm("k2a-token-sync"), RoleRef: ref("view"), Subjects: subject("kube-system"),
 				},
 			},
-			wantErr: `binds "view"`,
+			wantErr: `binds ClusterRole "view"`,
+		},
+		{
+			name: "binding to a Role of the same name",
+			objects: []runtime.Object{
+				&rbacv1.ClusterRoleBinding{
+					ObjectMeta: helm("k2a-token-sync"),
+					RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: "k2a-token-sync"},
+					Subjects:   subject("kube-system"),
+				},
+			},
+			wantErr: `binds Role "k2a-token-sync"`,
 		},
 	}
 

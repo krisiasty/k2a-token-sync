@@ -167,6 +167,28 @@ func EnsureServiceAccount(ctx context.Context, client kubernetes.Interface, name
 // what is required rather than left to read a raw API error.
 var ErrRoleRefImmutable = errors.New("clusterrolebinding references a different role")
 
+// checkExistingBinding reports why an existing binding cannot be used for
+// saNamespace/saName and clusterRole, or nil if it can. EnsureClusterRoleBinding
+// and CheckSelfIdentity both use it, so a dry run and a real run agree.
+func checkExistingBinding(existing *rbacv1.ClusterRoleBinding, clusterRole, saNamespace, saName string) error {
+	bindingName := existing.Name
+	if existing.RoleRef.APIGroup != rbacv1.GroupName || existing.RoleRef.Kind != "ClusterRole" ||
+		existing.RoleRef.Name != clusterRole {
+		return fmt.Errorf("%w: %s binds %s %q but this connection asks for ClusterRole %q. "+
+			"A roleRef is immutable, so the binding has to be replaced, and k2a-token-sync holds "+
+			"bind on %q alone — re-run 'k2a-token-sync bootstrap --replace-binding' for this cluster, "+
+			"which has the credentials for both. ArgoCD keeps working until its credential expires",
+			ErrRoleRefImmutable, bindingName, existing.RoleRef.Kind, existing.RoleRef.Name, clusterRole, existing.RoleRef.Name)
+	}
+	for _, s := range existing.Subjects {
+		if s.Kind == rbacv1.ServiceAccountKind && s.Name == saName && s.Namespace == saNamespace {
+			return nil
+		}
+	}
+	return fmt.Errorf("clusterrolebinding %s does not include serviceaccount %s/%s; resolve manually",
+		bindingName, saNamespace, saName)
+}
+
 // EnsureClusterRoleBinding binds a ServiceAccount to a ClusterRole, creating the
 // binding if absent. An existing binding that points elsewhere is reported
 // rather than silently rewritten — that would be an unexpected privilege change.
@@ -177,24 +199,12 @@ var ErrRoleRefImmutable = errors.New("clusterrolebinding references a different 
 // when the cluster was provisioned. Both halves of the remedy therefore need
 // bootstrap, which is what the error says.
 func EnsureClusterRoleBinding(ctx context.Context, client kubernetes.Interface, bindingName, clusterRole, saNamespace, saName string) (bool, error) {
-	subject := clusterRoleBinding(bindingName, clusterRole, saNamespace, saName).Subjects[0]
-
 	existing, err := client.RbacV1().ClusterRoleBindings().Get(ctx, bindingName, metav1.GetOptions{})
 	if err == nil {
-		if existing.RoleRef.Name != clusterRole {
-			return false, fmt.Errorf("%w: %s binds %q but this connection asks for %q. "+
-				"A roleRef is immutable, so the binding has to be replaced, and k2a-token-sync holds "+
-				"bind on %q alone — re-run 'k2a-token-sync bootstrap --replace-binding' for this cluster, "+
-				"which has the credentials for both. ArgoCD keeps working until its credential expires",
-				ErrRoleRefImmutable, bindingName, existing.RoleRef.Name, clusterRole, existing.RoleRef.Name)
+		if err := checkExistingBinding(existing, clusterRole, saNamespace, saName); err != nil {
+			return false, err
 		}
-		for _, s := range existing.Subjects {
-			if s.Kind == subject.Kind && s.Name == subject.Name && s.Namespace == subject.Namespace {
-				return false, nil
-			}
-		}
-		return false, fmt.Errorf("clusterrolebinding %s does not include serviceaccount %s/%s; resolve manually",
-			bindingName, saNamespace, saName)
+		return false, nil
 	}
 	if !apierrors.IsNotFound(err) {
 		return false, fmt.Errorf("getting clusterrolebinding %s: %w", bindingName, err)
@@ -478,19 +488,21 @@ func CheckSelfIdentity(ctx context.Context, client kubernetes.Interface, namespa
 	if err != nil {
 		return fmt.Errorf("getting clusterrolebinding %s: %w", name, err)
 	}
-	if binding.RoleRef.Name != name {
-		return fmt.Errorf("clusterrolebinding %s already exists but binds %q, not clusterrole %s. "+
+	err = checkExistingBinding(binding, name, namespace, name)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, ErrRoleRefImmutable):
+		// --replace-binding only replaces ArgoCD's binding, so the advice in
+		// the shared error does not apply here.
+		return fmt.Errorf("clusterrolebinding %s already exists but binds %s %q, not ClusterRole %s. "+
 			"Bootstrap will not change it. Delete it if it is not needed, or choose a different name "+
-			"with --self-serviceaccount", name, binding.RoleRef.Name, name)
+			"with --self-serviceaccount", name, binding.RoleRef.Kind, binding.RoleRef.Name, name)
+	default:
+		return fmt.Errorf("clusterrolebinding %s already exists but is not bound to serviceaccount %s/%s. "+
+			"Bootstrap will not change it. Delete it if it is not needed, or choose a different name "+
+			"with --self-serviceaccount", name, namespace, name)
 	}
-	for _, s := range binding.Subjects {
-		if s.Kind == rbacv1.ServiceAccountKind && s.Name == name && s.Namespace == namespace {
-			return nil
-		}
-	}
-	return fmt.Errorf("clusterrolebinding %s already exists but is not bound to serviceaccount %s/%s. "+
-		"Bootstrap will not change it. Delete it if it is not needed, or choose a different name "+
-		"with --self-serviceaccount", name, namespace, name)
 }
 
 // ClusterCA reads the API server CA bundle from the kube-root-ca.crt ConfigMap.
