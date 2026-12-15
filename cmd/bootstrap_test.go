@@ -444,7 +444,7 @@ func TestCheckSelfIdentityWarningNamesTheDryRun(t *testing.T) {
 		false, false, true); err != nil {
 		t.Fatalf("a forbidden read must only warn: %v", err)
 	}
-	if !strings.Contains(warnings.String(), "a real run would still refuse") {
+	if !strings.Contains(warnings.String(), "a real run may still stop") {
 		t.Errorf("the warning does not name the dry run: %q", warnings.String())
 	}
 }

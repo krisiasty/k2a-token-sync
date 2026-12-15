@@ -406,7 +406,8 @@ func EnsureSelfIdentity(ctx context.Context, client kubernetes.Interface, namesp
 	// role name would give the role's rules to its subjects as soon as the role
 	// exists. A failed read is not a conflict. The steps below make their own
 	// checks and report their own errors.
-	if err := CheckSelfIdentity(ctx, client, namespace, name); IsSelfIdentityConflict(err) {
+	binding, err := inspectSelfIdentity(ctx, client, namespace, name)
+	if IsSelfIdentityConflict(err) {
 		return err
 	}
 
@@ -424,12 +425,9 @@ func EnsureSelfIdentity(ctx context.Context, client kubernetes.Interface, namesp
 		}
 	}
 
-	existing, err := client.RbacV1().ClusterRoleBindings().Get(ctx, name, metav1.GetOptions{})
-	switch {
-	case err == nil:
-		return selfBindingConflict(existing, namespace, name)
-	case !apierrors.IsNotFound(err):
-		return fmt.Errorf("getting clusterrolebinding %s: %w", name, err)
+	// The check above already accepted a binding that exists.
+	if binding != nil {
+		return nil
 	}
 	_, err = EnsureClusterRoleBinding(ctx, client, name, name, namespace, name)
 	return err
@@ -506,32 +504,58 @@ func errForeignClusterRole(name string) error {
 // the other. It reports a failed read only when it found no conflict.
 //
 // The ClusterRole must have the managed-by label. The binding does not need
-// it: EnsureClusterRoleBinding has never required the label either, and the
-// binding is safe to reuse when it has the right role and subject. 'remove'
-// leaves a binding without the label alone.
+// it. It is safe to reuse when it has the right role and no subject except the
+// self ServiceAccount. 'remove' leaves a binding without the label alone.
 func CheckSelfIdentity(ctx context.Context, client kubernetes.Interface, namespace, name string) error {
-	var readErr error
+	_, err := inspectSelfIdentity(ctx, client, namespace, name)
+	return err
+}
+
+// inspectSelfIdentity does the work of CheckSelfIdentity. It also returns the
+// binding if one exists and can be used, so EnsureSelfIdentity does not have
+// to read it again.
+func inspectSelfIdentity(
+	ctx context.Context, client kubernetes.Interface, namespace, name string,
+) (*rbacv1.ClusterRoleBinding, error) {
+	var roleErr, bindingErr error
 
 	role, err := client.RbacV1().ClusterRoles().Get(ctx, name, metav1.GetOptions{})
 	switch {
 	case err == nil:
 		if !isManaged(role.Labels) {
-			return errForeignClusterRole(name)
+			return nil, errForeignClusterRole(name)
 		}
 	case !apierrors.IsNotFound(err):
-		readErr = fmt.Errorf("getting clusterrole %s: %w", name, err)
+		roleErr = fmt.Errorf("getting clusterrole %s: %w", name, err)
 	}
 
 	binding, err := client.RbacV1().ClusterRoleBindings().Get(ctx, name, metav1.GetOptions{})
 	switch {
 	case err == nil:
 		if err := selfBindingConflict(binding, namespace, name); err != nil {
-			return err
+			return nil, err
 		}
-	case !apierrors.IsNotFound(err) && readErr == nil:
-		readErr = fmt.Errorf("getting clusterrolebinding %s: %w", name, err)
+	case apierrors.IsNotFound(err):
+		binding = nil
+	default:
+		binding = nil
+		bindingErr = fmt.Errorf("getting clusterrolebinding %s: %w", name, err)
 	}
-	return readErr
+
+	// Report the read error that matters most. A permission error is expected
+	// with a limited credential, but a timeout or a server error is not, so it
+	// must not be hidden behind one. Not using errors.Join here: IsForbidden
+	// would find the permission error inside it.
+	switch {
+	case roleErr != nil && !apierrors.IsForbidden(roleErr):
+		return binding, roleErr
+	case bindingErr != nil && !apierrors.IsForbidden(bindingErr):
+		return binding, bindingErr
+	case roleErr != nil:
+		return binding, roleErr
+	default:
+		return binding, bindingErr
+	}
 }
 
 // selfBindingConflict returns a conflict if an existing ClusterRoleBinding
@@ -544,6 +568,17 @@ func selfBindingConflict(binding *rbacv1.ClusterRoleBinding, namespace, name str
 	err := checkExistingBinding(binding, name, namespace, name)
 	switch {
 	case err == nil:
+		// Every subject of the binding gets the rules of the self ClusterRole.
+		// Those rules can mint a token for the ArgoCD ServiceAccount, so no
+		// other subject may be in the list.
+		for _, sub := range binding.Subjects {
+			if sub.Kind != rbacv1.ServiceAccountKind || sub.Name != name || sub.Namespace != namespace {
+				return selfIdentityConflict(fmt.Sprintf("clusterrolebinding %s already exists and also binds %s %q. "+
+					"Bootstrap will not change it, because that subject would get k2a-token-sync's permissions. "+
+					"Remove the other subjects or delete the binding, or choose a different name "+
+					"with --self-serviceaccount", name, sub.Kind, sub.Name))
+			}
+		}
 		return nil
 	case errors.Is(err, ErrRoleRefImmutable):
 		return selfIdentityConflict(fmt.Sprintf("clusterrolebinding %s already exists but binds %q, not clusterrole %s. "+

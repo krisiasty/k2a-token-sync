@@ -525,6 +525,82 @@ func TestCheckSelfIdentityFindsAConflictWhenTheClusterRoleCannotBeRead(t *testin
 	}
 }
 
+// Every subject of the self binding gets the rules of the self ClusterRole.
+// A binding that lists the self ServiceAccount and someone else must be refused.
+func TestCheckSelfIdentityRefusesABindingWithExtraSubjects(t *testing.T) {
+	t.Parallel()
+
+	binding := &rbacv1.ClusterRoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: "k2a-token-sync"},
+		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "k2a-token-sync"},
+		Subjects: []rbacv1.Subject{
+			{Kind: rbacv1.ServiceAccountKind, Name: "k2a-token-sync", Namespace: "kube-system"},
+			{Kind: rbacv1.GroupKind, Name: "someone-else"},
+		},
+	}
+	client := fake.NewSimpleClientset(binding)
+
+	for name, run := range map[string]func() error{
+		"check": func() error { return CheckSelfIdentity(context.Background(), client, "kube-system", "k2a-token-sync") },
+		"ensure": func() error {
+			return EnsureSelfIdentity(context.Background(), client, "kube-system", "k2a-token-sync", clusterAdminRole)
+		},
+	} {
+		err := run()
+		if !IsSelfIdentityConflict(err) || !strings.Contains(err.Error(), `also binds Group "someone-else"`) {
+			t.Errorf("%s: unexpected error: %v", name, err)
+		}
+	}
+}
+
+// With two failed reads, the one that is not a permission error must win.
+// Otherwise a timeout is treated like a limited credential.
+func TestCheckSelfIdentityPrefersAnErrorThatIsNotForbidden(t *testing.T) {
+	t.Parallel()
+
+	for _, forbidden := range []string{"clusterroles", "clusterrolebindings"} {
+		other := "clusterrolebindings"
+		if forbidden == other {
+			other = "clusterroles"
+		}
+		client := fake.NewSimpleClientset()
+		client.PrependReactor("get", forbidden, func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: forbidden}, "k2a-token-sync", errors.New("no"))
+		})
+		client.PrependReactor("get", other, func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, apierrors.NewServiceUnavailable("try later")
+		})
+
+		err := CheckSelfIdentity(context.Background(), client, "kube-system", "k2a-token-sync")
+		if err == nil || apierrors.IsForbidden(err) || !apierrors.IsServiceUnavailable(err) {
+			t.Errorf("forbidden=%s: the unavailable error must win, got: %v", forbidden, err)
+		}
+	}
+}
+
+// EnsureSelfIdentity must not read the binding more than once when the
+// pre-check has already read it.
+func TestEnsureSelfIdentityReadsTheBindingOnce(t *testing.T) {
+	t.Parallel()
+
+	client := fake.NewSimpleClientset(
+		&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "k2a-token-sync", Labels: ManagedByLabel}},
+		clusterRoleBinding("k2a-token-sync", "k2a-token-sync", "kube-system", "k2a-token-sync"),
+	)
+	if err := EnsureSelfIdentity(context.Background(), client, "kube-system", "k2a-token-sync", clusterAdminRole); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	reads := 0
+	for _, a := range client.Actions() {
+		if a.GetVerb() == "get" && a.GetResource().Resource == "clusterrolebindings" {
+			reads++
+		}
+	}
+	if reads != 1 {
+		t.Errorf("the binding was read %d times, want 1", reads)
+	}
+}
+
 // A failed read is not a refusal. Callers need to tell the two apart, because
 // a credential that cannot read ClusterRoles is not a sign of a conflict.
 func TestCheckSelfIdentityReportsAFailedReadAsNotAConflict(t *testing.T) {

@@ -930,15 +930,18 @@ someone with administrative access can change these objects:
 
 - Running `bootstrap` again updates the rules in #4 when a new release changes them. It does this only if #4 has the
   label above. If something else created a ClusterRole with the same name, bootstrap refuses to change it.
-- Before it creates anything, bootstrap checks #4 and #5. It stops if #4 exists without the label, or if #5 exists but
-  does not bind #3 to #4. `--dry-run` reports this too. The check needs `get` on ClusterRoles and
-  ClusterRoleBindings. If the credential cannot read them, bootstrap prints a warning and goes on. It then still
-  refuses to change a foreign ClusterRole, but only after it has created the ServiceAccount.
-  `--print-downstream` runs the check as well, because applying its manifest would overwrite a ClusterRole that
-  something else created.
-  `--complete` skips the check, because it does not create these objects.
-  Only #4 needs the label. A binding with the right role and subject is accepted without it, and `remove` leaves
-  such a binding alone.
+- Before it creates anything, bootstrap checks #4 and #5 and stops if either is in the way:
+  - #4 exists without the label.
+  - #5 exists but does not bind #3 to #4, or it also binds other subjects. Those subjects would get the rules of #4.
+  - `--dry-run` reports this too.
+  - The check needs `get` on ClusterRoles and ClusterRoleBindings. If the credential cannot read them, bootstrap
+    prints a warning and goes on. It may then still stop on such an object, but only after it has created the
+    ServiceAccount.
+  - `--print-downstream` runs the check as well, because applying its manifest would overwrite a ClusterRole that
+    something else created.
+  - `--complete` skips the check, because it does not create these objects.
+  - Only #4 needs the label. A binding that has the right role and no subject except #3 is accepted without it, and
+    `remove` leaves such a binding alone.
 - `bootstrap --replace-binding` deletes and recreates #2 when `--cluster-role` changes.
 - [`remove`](#removing-a-cluster) deletes all five objects, except any that do not have the label.
 

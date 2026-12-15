@@ -587,9 +587,9 @@ func (t registrationTarget) report(out *steps, argocdNamespace, secretName strin
 // which only prints a warning because it can run with a limited credential.
 // What the warning says depends on the mode:
 //   - --print-downstream: applying the manifest replaces a foreign ClusterRole.
-//   - --dry-run: a real run would still refuse to change a foreign ClusterRole.
-//   - otherwise: provisioning still refuses to change a foreign ClusterRole,
-//     but only after it has created the ServiceAccount.
+//   - --dry-run: a real run may still stop on a foreign object.
+//   - otherwise: provisioning may still stop on a foreign object, but only
+//     after it has created the ServiceAccount.
 func checkSelfIdentity(
 	ctx context.Context, client kubernetes.Interface, cluster config.Cluster, out *steps,
 	complete, printDownstream, dryRun bool,
@@ -611,11 +611,11 @@ func checkSelfIdentity(
 			out.warnf("applying the manifest below replaces the rules of a ClusterRole with that name, " +
 				"whoever created it")
 		case dryRun:
-			out.warnf("a real run would still refuse to change a ClusterRole it did not create, " +
-				"but only after it had created the ServiceAccount")
+			out.warnf("a real run may still stop on one that k2a-token-sync did not create, " +
+				"but only after it has created the ServiceAccount")
 		default:
-			out.warnf("bootstrap still refuses to change a ClusterRole it did not create, but only after it " +
-				"has created the ServiceAccount")
+			out.warnf("bootstrap may still stop on one that k2a-token-sync did not create, " +
+				"but only after it has created the ServiceAccount")
 		}
 		return nil
 	case printDownstream:
