@@ -1,8 +1,13 @@
 name: ci
 
 on:
+  # Push runs only on main. A push to a branch with an open PR would otherwise
+  # run every check twice, once for the push and once for the PR. The runs on
+  # main also save the caches that PRs read, because a PR can only read caches
+  # saved on its base branch. To check a branch that has no PR, start a run by
+  # hand (workflow_dispatch, below).
   push:
-    branches: ["**"]
+    branches: [main]
   pull_request:
     branches: ["**"]
   schedule:
