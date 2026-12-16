@@ -69,6 +69,19 @@ jobs:
       - name: go build
         run: go build ./...
 
+      # Releases ship Windows binaries, but no job runs on Windows. Building for
+      # it here catches a Windows compile error in the PR, not in the release.
+      # go vet also type-checks the test files. CGO is off, as in .goreleaser.yaml.
+      - name: go build and vet for Windows
+        env:
+          CGO_ENABLED: "0"
+          GOOS: windows
+        run: |
+          for arch in amd64 arm64; do
+            GOARCH="${arch}" go build ./...
+            GOARCH="${arch}" go vet ./...
+          done
+
       - name: go test
         run: go test -race ./...
 
