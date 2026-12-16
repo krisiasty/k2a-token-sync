@@ -207,7 +207,7 @@ helm install k2a-token-sync-crds oci://ghcr.io/krisiasty/charts/k2a-token-sync-c
 # 2. the application
 helm install k2a-token-sync oci://ghcr.io/krisiasty/charts/k2a-token-sync \
   --namespace k2a-token-sync \
-  --set image.tag=v0.14.0
+  --set image.tag=v0.16.2
 ```
 
 **Two charts because the CRD is cluster-scoped and the application is not.** One instance serves one ArgoCD, so
@@ -224,7 +224,7 @@ you get it wrong — it reports the missing CRD, names the remedy, and recovers 
 | Value | Default | Description |
 | --- | --- | --- |
 | `image.repository` | `ghcr.io/krisiasty/k2a-token-sync` | Image repository |
-| `image.tag` | **required** | Released version to deploy, e.g. `v0.11.0`. Rendering fails if unset |
+| `image.tag` | **required** | Released version to deploy, e.g. `v0.16.2`. Rendering fails if unset |
 | `argocdNamespace` | `argocd` | Namespace of the ArgoCD instance served; all cluster Secrets go here |
 | `restrictedRBAC.enabled` | `false` | Make restricted Secret patch durable across Helm upgrades |
 | `health.port` | `8080` | Port for `/livez`, `/readyz`, `/status` and `/metrics` |
@@ -310,7 +310,7 @@ To return deliberately to unrestricted mode, restore broad permission before del
 ```bash
 helm upgrade k2a-token-sync oci://ghcr.io/krisiasty/charts/k2a-token-sync \
   --namespace k2a-token-sync \
-  --set image.tag=v0.14.0 \
+  --set image.tag=v0.16.2 \
   --set restrictedRBAC.enabled=false
 kubectl -n argocd delete rolebinding k2a-token-sync-restricted
 kubectl -n argocd delete role k2a-token-sync-restricted
@@ -329,7 +329,7 @@ helm upgrade k2a-token-sync-crds oci://ghcr.io/krisiasty/charts/k2a-token-sync-c
 # 2. the application
 helm upgrade k2a-token-sync oci://ghcr.io/krisiasty/charts/k2a-token-sync \
   --namespace k2a-token-sync \
-  --set image.tag=v0.14.0 --wait --timeout 5m
+  --set image.tag=v0.16.2 --wait --timeout 5m
 ```
 
 **The CRD comes first.** The API server prunes anything its schema does not know, so a new binary against an old
@@ -370,7 +370,7 @@ without any ownership metadata of its own. The new chart therefore cannot simply
 # 1. the application chart, which no longer carries a CRD.
 #    The existing CRD is untouched: Helm never managed it, so it has nothing to remove.
 helm upgrade k2a-token-sync oci://ghcr.io/krisiasty/charts/k2a-token-sync \
-  --namespace k2a-token-sync --set image.tag=v0.14.0
+  --namespace k2a-token-sync --set image.tag=v0.16.2
 
 # 2. adopt the existing CRD into the new chart
 helm install k2a-token-sync-crds oci://ghcr.io/krisiasty/charts/k2a-token-sync-crds \
@@ -486,7 +486,7 @@ spec:
     helm:
       values: |
         image:
-          tag: "v0.11.0"      # required; the release to deploy
+          tag: "v0.16.2"      # required; the release to deploy
   destination:
     server: https://kubernetes.default.svc
     namespace: k2a-token-sync
@@ -545,11 +545,14 @@ discussed under [Deployment paths](#deployment-paths).
 ### Without Helm
 
 There is no second set of hand-maintained manifests, deliberately: a parallel copy would have to reproduce the RBAC and
-the generated CRD by hand, and would drift. Render the chart instead, and apply or commit the output:
+the generated CRD by hand, and would drift. Render the charts instead, and apply or commit the output. The CRD has its
+own chart, so this gives you two files. Apply the CRD first:
 
 ```bash
+helm template k2a-token-sync-crds ./charts/k2a-token-sync-crds \
+  --namespace k2a-token-sync > k2a-token-sync-crds.yaml
 helm template k2a-token-sync ./charts/k2a-token-sync \
-  --namespace k2a-token-sync --set image.tag=v0.11.0 --include-crds > k2a-token-sync.yaml
+  --namespace k2a-token-sync --set image.tag=v0.16.2 > k2a-token-sync.yaml
 ```
 
 ## Configuration
@@ -1333,7 +1336,7 @@ golangci-lint run
 
 # image.tag is required, so the chart needs one to render — any value will do
 # when you are only checking the templates
-helm lint charts/k2a-token-sync --set image.tag=v0.11.0
+helm lint charts/k2a-token-sync --set image.tag=v0.16.2
 ```
 
 The versions in the examples above are illustrative — deploy whatever is current, which is listed on the
