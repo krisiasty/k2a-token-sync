@@ -303,6 +303,52 @@ jobs:
             fi
           done
 
+      # Like the PrometheusRule, the ServiceMonitor must render only when asked
+      # for, or every install without prometheus-operator's CRDs fails. When it
+      # renders, it must still find the Service: a renamed port or a changed
+      # label would leave nothing scraped, and nothing would report an error.
+      # Uses the yq that ubuntu-latest provides, as release.yaml does.
+      - name: the ServiceMonitor renders only when asked for, and finds the Service
+        run: |
+          set -euo pipefail
+          off=$(helm template k2a-token-sync charts/k2a-token-sync \
+            --namespace k2a-token-sync --set "image.tag=${TAG}")
+          if grep -qx "kind: ServiceMonitor" <<<"${off}"; then
+            echo "::error::the chart rendered a ServiceMonitor without serviceMonitor.enabled"
+            exit 1
+          fi
+          # Another namespace for the ServiceMonitor checks namespaceSelector too.
+          on=$(helm template k2a-token-sync charts/k2a-token-sync \
+            --namespace k2a-token-sync --set "image.tag=${TAG}" \
+            --set serviceMonitor.enabled=true --set serviceMonitor.namespace=monitoring)
+          monitor=$(yq 'select(.kind == "ServiceMonitor")' <<<"${on}")
+          service=$(yq 'select(.kind == "Service")' <<<"${on}")
+          if [ -z "${monitor}" ]; then
+            echo "::error::serviceMonitor.enabled=true rendered no ServiceMonitor"
+            exit 1
+          fi
+
+          port=$(yq '.spec.endpoints[0].port' <<<"${monitor}")
+          if [ "$(yq ".spec.ports[] | select(.name == \"${port}\") | .name" <<<"${service}")" != "${port}" ]; then
+            echo "::error::the ServiceMonitor scrapes port '${port}', which the Service does not have"
+            exit 1
+          fi
+
+          # Every label the ServiceMonitor selects on must be on the Service with
+          # the same value.
+          while IFS=$'\t' read -r key value; do
+            if [ "$(k="${key}" yq '.metadata.labels[strenv(k)]' <<<"${service}")" != "${value}" ]; then
+              echo "::error::the ServiceMonitor selects ${key}=${value}, which the Service does not have"
+              exit 1
+            fi
+          done < <(yq '.spec.selector.matchLabels | to_entries | .[] | .key + "\t" + .value' <<<"${monitor}")
+
+          namespaces=$(yq '.spec.namespaceSelector.matchNames[]' <<<"${monitor}")
+          if [ "${namespaces}" != "$(yq '.metadata.namespace' <<<"${service}")" ]; then
+            echo "::error::the ServiceMonitor looks in '${namespaces}', not in the Service's namespace"
+            exit 1
+          fi
+
       - name: restricted RBAC remains restricted across renders
         run: |
           set -euo pipefail

@@ -1,0 +1,43 @@
+{{/*
+Tells prometheus-operator to scrape /metrics through the chart's Service.
+
+Off by default. This is a monitoring.coreos.com resource, so an install on a
+cluster without prometheus-operator's CRDs would fail. Turn it on only where
+those CRDs exist.
+
+The selector uses only the selector labels. The Service's other labels include
+the chart and image versions, which change on every upgrade. The endpoint names
+the port rather than its number, so changing health.port needs no change here.
+
+namespaceSelector is always set to the release namespace. Without it, the
+operator looks for the Service only in the ServiceMonitor's own namespace, and
+serviceMonitor.namespace can put it somewhere else.
+*/}}
+{{- if .Values.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "k2a-token-sync.name" . }}
+  namespace: {{ .Values.serviceMonitor.namespace | default .Release.Namespace }}
+  labels:
+    {{- include "k2a-token-sync.labels" . | nindent 4 }}
+    {{- with .Values.serviceMonitor.additionalLabels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "k2a-token-sync.selectorLabels" . | nindent 6 }}
+  namespaceSelector:
+    matchNames:
+      - {{ .Release.Namespace }}
+  endpoints:
+    - port: health
+      path: /metrics
+      {{- with .Values.serviceMonitor.interval }}
+      interval: {{ . }}
+      {{- end }}
+      {{- with .Values.serviceMonitor.scrapeTimeout }}
+      scrapeTimeout: {{ . }}
+      {{- end }}
+{{- end }}
