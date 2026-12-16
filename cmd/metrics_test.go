@@ -45,6 +45,12 @@ func scrape(t *testing.T, state *healthState) map[string]float64 {
 	return series
 }
 
+// seriesKey is how scrape names a per-cluster series. The exposition format
+// sorts labels by name, so argocd_cluster comes first.
+func seriesKey(metric, connection, argocdCluster string) string {
+	return metric + `{argocd_cluster="` + argocdCluster + `",cluster_connection="` + connection + `"}`
+}
+
 func TestClusterGaugesReportTheStatusSnapshot(t *testing.T) {
 	t.Parallel()
 
@@ -56,7 +62,7 @@ func TestClusterGaugesReportTheStatusSnapshot(t *testing.T) {
 	state := newHealthState()
 	state.record([]clusterReport{
 		{
-			Name: "downstream-1", Synced: true,
+			Name: "downstream-1", DisplayName: "prod-edge", Synced: true,
 			TokenExpiresAt: token, SelfCredentialExpiresAt: self,
 			ServingCertExpiresAt: cert, SyncedAt: synced,
 		},
@@ -65,13 +71,13 @@ func TestClusterGaugesReportTheStatusSnapshot(t *testing.T) {
 
 	series := scrape(t, state)
 	want := map[string]float64{
-		`k2a_token_sync_cluster_ready{cluster="downstream-1"}`:                                        1,
-		`k2a_token_sync_cluster_ready{cluster="downstream-2"}`:                                        0,
-		`k2a_token_sync_cluster_token_expiration_timestamp_seconds{cluster="downstream-1"}`:           float64(token.Unix()),
-		`k2a_token_sync_cluster_self_credential_expiration_timestamp_seconds{cluster="downstream-1"}`: float64(self.Unix()),
-		`k2a_token_sync_cluster_serving_cert_expiration_timestamp_seconds{cluster="downstream-1"}`:    float64(cert.Unix()),
-		`k2a_token_sync_cluster_last_sync_timestamp_seconds{cluster="downstream-1"}`:                  float64(synced.Unix()),
-		`k2a_token_sync_cluster_token_expiration_timestamp_seconds{cluster="downstream-2"}`:           float64(token.Unix()),
+		seriesKey("k2a_token_sync_cluster_ready", "downstream-1", "prod-edge"):                                        1,
+		seriesKey("k2a_token_sync_cluster_ready", "downstream-2", "downstream-2"):                                     0,
+		seriesKey("k2a_token_sync_cluster_token_expiration_timestamp_seconds", "downstream-1", "prod-edge"):           float64(token.Unix()),
+		seriesKey("k2a_token_sync_cluster_self_credential_expiration_timestamp_seconds", "downstream-1", "prod-edge"): float64(self.Unix()),
+		seriesKey("k2a_token_sync_cluster_serving_cert_expiration_timestamp_seconds", "downstream-1", "prod-edge"):    float64(cert.Unix()),
+		seriesKey("k2a_token_sync_cluster_last_sync_timestamp_seconds", "downstream-1", "prod-edge"):                  float64(synced.Unix()),
+		seriesKey("k2a_token_sync_cluster_token_expiration_timestamp_seconds", "downstream-2", "downstream-2"):        float64(token.Unix()),
 	}
 	for name, expected := range want {
 		got, found := series[name]
@@ -98,17 +104,17 @@ func TestAnUnknownDeadlineIsOmittedRatherThanExportedAsZero(t *testing.T) {
 
 	series := scrape(t, state)
 	for _, name := range []string{
-		`k2a_token_sync_cluster_token_expiration_timestamp_seconds{cluster="awaiting-credential"}`,
-		`k2a_token_sync_cluster_self_credential_expiration_timestamp_seconds{cluster="awaiting-credential"}`,
-		`k2a_token_sync_cluster_serving_cert_expiration_timestamp_seconds{cluster="awaiting-credential"}`,
-		`k2a_token_sync_cluster_last_sync_timestamp_seconds{cluster="awaiting-credential"}`,
+		seriesKey("k2a_token_sync_cluster_token_expiration_timestamp_seconds", "awaiting-credential", "awaiting-credential"),
+		seriesKey("k2a_token_sync_cluster_self_credential_expiration_timestamp_seconds", "awaiting-credential", "awaiting-credential"),
+		seriesKey("k2a_token_sync_cluster_serving_cert_expiration_timestamp_seconds", "awaiting-credential", "awaiting-credential"),
+		seriesKey("k2a_token_sync_cluster_last_sync_timestamp_seconds", "awaiting-credential", "awaiting-credential"),
 	} {
 		if value, found := series[name]; found {
 			t.Errorf("%s was exported as %v; an unknown deadline must be absent", name, value)
 		}
 	}
 	// The cluster is still visible, just without deadlines it does not have.
-	if _, found := series[`k2a_token_sync_cluster_ready{cluster="awaiting-credential"}`]; !found {
+	if _, found := series[seriesKey("k2a_token_sync_cluster_ready", "awaiting-credential", "awaiting-credential")]; !found {
 		t.Error("the cluster vanished entirely instead of reporting not-ready")
 	}
 }
@@ -120,16 +126,16 @@ func TestSeriesDisappearWithTheCluster(t *testing.T) {
 
 	state := newHealthState()
 	state.record([]clusterReport{{Name: "leaving", Synced: true}, {Name: "staying", Synced: true}}, time.Minute)
-	if _, found := scrape(t, state)[`k2a_token_sync_cluster_ready{cluster="leaving"}`]; !found {
+	if _, found := scrape(t, state)[seriesKey("k2a_token_sync_cluster_ready", "leaving", "leaving")]; !found {
 		t.Fatal("the cluster was not exported in the first place")
 	}
 
 	state.record([]clusterReport{{Name: "staying", Synced: true}}, time.Minute)
 	series := scrape(t, state)
-	if _, found := series[`k2a_token_sync_cluster_ready{cluster="leaving"}`]; found {
+	if _, found := series[seriesKey("k2a_token_sync_cluster_ready", "leaving", "leaving")]; found {
 		t.Error("a cluster no longer in the inventory is still exported")
 	}
-	if _, found := series[`k2a_token_sync_cluster_ready{cluster="staying"}`]; !found {
+	if _, found := series[seriesKey("k2a_token_sync_cluster_ready", "staying", "staying")]; !found {
 		t.Error("the remaining cluster stopped being exported")
 	}
 }
@@ -175,12 +181,48 @@ func TestTheSelfCredentialDeadlineReachesTheEndpoint(t *testing.T) {
 	s.tick(t.Context())
 	s.wg.Wait()
 
-	const name = `k2a_token_sync_cluster_self_credential_expiration_timestamp_seconds{cluster="downstream-1"}`
+	name := seriesKey("k2a_token_sync_cluster_self_credential_expiration_timestamp_seconds", "downstream-1", "downstream-1")
 	got, found := scrape(t, s.health)[name]
 	if !found {
 		t.Fatal("the self-credential deadline never reached the endpoint")
 	}
 	if got != float64(self.Unix()) {
 		t.Errorf("%s = %v, want %v", name, got, float64(self.Unix()))
+	}
+}
+
+// The display name travels from the inventory, through a pass, to both /metrics
+// and /status. An invalid connection keeps the display name the inventory gives
+// it, and one with no display name falls back to its object name, so the label is
+// never empty.
+func TestTheArgoCDNameReachesTheEndpoint(t *testing.T) {
+	t.Parallel()
+
+	inv := newFakeInventory("edge-a", "broken", "plain")
+	inv.prior["edge-a"] = readyStatus()
+	inv.displayName["edge-a"] = "prod-edge"
+	inv.displayName["broken"] = "prod-core"
+	inv.invalid["broken"] = `endpoint "nonsense" is not host:port`
+
+	s := testScheduler(t, inv, newFakeReconciler())
+	s.tick(t.Context())
+	s.wg.Wait()
+
+	series := scrape(t, s.health)
+	for _, name := range []string{
+		seriesKey("k2a_token_sync_cluster_ready", "edge-a", "prod-edge"),
+		seriesKey("k2a_token_sync_cluster_ready", "broken", "prod-core"),
+		seriesKey("k2a_token_sync_cluster_ready", "plain", "plain"),
+	} {
+		if _, found := series[name]; !found {
+			t.Errorf("%s is missing from the metric", name)
+		}
+	}
+
+	want := map[string]string{"edge-a": "prod-edge", "broken": "prod-core", "plain": "plain"}
+	for _, report := range s.health.report().Clusters {
+		if report.DisplayName != want[report.Name] {
+			t.Errorf("/status shows %s with displayName %q, want %q", report.Name, report.DisplayName, want[report.Name])
+		}
 	}
 }

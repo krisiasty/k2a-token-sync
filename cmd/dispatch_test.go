@@ -37,6 +37,10 @@ type fakeInventory struct {
 	generation int64
 	prior      map[string]v1alpha1.ClusterConnectionStatus
 
+	// displayName is the display name each entry carries, as the real inventory
+	// fills it. An entry with none has an empty DisplayName.
+	displayName map[string]string
+
 	// hang holds List until it is closed or the call's context ends.
 	hang chan struct{}
 
@@ -48,12 +52,13 @@ type fakeInventory struct {
 
 func newFakeInventory(names ...string) *fakeInventory {
 	return &fakeInventory{
-		names:      names,
-		written:    map[string]v1alpha1.ClusterConnectionStatus{},
-		invalid:    map[string]string{},
-		cause:      map[string]string{},
-		prior:      map[string]v1alpha1.ClusterConnectionStatus{},
-		generation: 1,
+		names:       names,
+		written:     map[string]v1alpha1.ClusterConnectionStatus{},
+		invalid:     map[string]string{},
+		cause:       map[string]string{},
+		prior:       map[string]v1alpha1.ClusterConnectionStatus{},
+		displayName: map[string]string{},
+		generation:  1,
 	}
 }
 
@@ -90,7 +95,9 @@ func (f *fakeInventory) List(ctx context.Context) ([]inventory.Entry, error) {
 	for _, name := range f.names {
 		status := f.prior[name]
 		entries = append(entries, inventory.Entry{
-			Cluster:            config.Cluster{Name: name, Endpoint: name + ".example.com:6443"},
+			Cluster: config.Cluster{
+				Name: name, DisplayName: f.displayName[name], Endpoint: name + ".example.com:6443",
+			},
 			Generation:         f.generation,
 			ObservedGeneration: status.ObservedGeneration,
 			Status:             status,

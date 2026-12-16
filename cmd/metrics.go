@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"net/http"
 	"time"
 
@@ -32,7 +33,16 @@ type clusterCollector struct {
 }
 
 func newClusterCollector(state *healthState) *clusterCollector {
-	label := []string{"cluster"}
+	// cluster_connection is the ClusterConnection's name, the object you can
+	// kubectl get. argocd_cluster is the name ArgoCD shows, which an operator
+	// recognises in an alert.
+	//
+	// Neither is called "cluster". In a multi-cluster Prometheus setup that label
+	// usually names the cluster the series was collected in, often as an external
+	// label. Prometheus adds an external label only to series that do not have it
+	// yet, so a "cluster" label here would replace the host cluster's name with a
+	// downstream one. See issue #123.
+	label := []string{"cluster_connection", "argocd_cluster"}
 	return &clusterCollector{
 		state: state,
 		// No cluster label: one CRD serves every connection, so a stale schema
@@ -85,11 +95,14 @@ func (c *clusterCollector) Collect(ch chan<- prometheus.Metric) {
 	}
 
 	for _, report := range c.state.report().Clusters {
-		gauge(ch, c.ready, boolAsFloat(report.Synced), report.Name)
-		timestamp(ch, c.tokenExpiry, report.TokenExpiresAt, report.Name)
-		timestamp(ch, c.selfExpiry, report.SelfCredentialExpiresAt, report.Name)
-		timestamp(ch, c.servingExpiry, report.ServingCertExpiresAt, report.Name)
-		timestamp(ch, c.lastSync, report.SyncedAt, report.Name)
+		// The scheduler always sets DisplayName. The fallback keeps the label for a
+		// report built some other way, because an empty value means no label.
+		labels := []string{report.Name, cmp.Or(report.DisplayName, report.Name)}
+		gauge(ch, c.ready, boolAsFloat(report.Synced), labels...)
+		timestamp(ch, c.tokenExpiry, report.TokenExpiresAt, labels...)
+		timestamp(ch, c.selfExpiry, report.SelfCredentialExpiresAt, labels...)
+		timestamp(ch, c.servingExpiry, report.ServingCertExpiresAt, labels...)
+		timestamp(ch, c.lastSync, report.SyncedAt, labels...)
 	}
 }
 

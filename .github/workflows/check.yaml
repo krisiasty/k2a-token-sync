@@ -302,6 +302,28 @@ jobs:
               exit 1
             fi
           done
+          # Every label an annotation names must be a label the metrics have. A
+          # missing label renders as an empty string, so the alert still fires
+          # but names nothing. This is what renaming the labels (issue #123)
+          # could break. The names come from the label list in cmd/metrics.go,
+          # not from a search of the whole file, which also has comments.
+          exported=$(sed -n 's/.*label := \[\]string{\(.*\)}.*/\1/p' cmd/metrics.go | tr -d '" ' | tr ',' '\n')
+          if [ -z "${exported}" ]; then
+            echo "::error::found no label list in cmd/metrics.go"
+            exit 1
+          fi
+          # shellcheck disable=SC2016 # $labels is literal text in the rendered rule
+          used=$(grep -o '\$labels\.[a-z_]*' <<<"${on}" | sed 's/^\$labels\.//' | sort -u)
+          if [ -z "${used}" ]; then
+            echo "::error::no alert annotation names a cluster"
+            exit 1
+          fi
+          for label in ${used}; do
+            if ! grep -qx "${label}" <<<"${exported}"; then
+              echo "::error::an alert annotation uses \$labels.${label}, but the metrics have no such label"
+              exit 1
+            fi
+          done
 
       # Like the PrometheusRule, the ServiceMonitor must render only when asked
       # for, or every install without prometheus-operator's CRDs fails. When it

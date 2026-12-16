@@ -15,12 +15,15 @@ import (
 // clusterReport is one cluster's line in /status. It carries no credential
 // material — only what was observed and when.
 type clusterReport struct {
-	Name       string `json:"name"`
-	Endpoint   string `json:"endpoint"`
-	Secret     string `json:"secret,omitempty"`
-	Synced     bool   `json:"synced"`
-	Error      string `json:"error,omitempty"`
-	LastAction string `json:"lastAction,omitempty"`
+	Name string `json:"name"`
+	// DisplayName is the name ArgoCD shows for the cluster. The metrics label
+	// every series with it as argocd_cluster.
+	DisplayName string `json:"displayName,omitempty"`
+	Endpoint    string `json:"endpoint"`
+	Secret      string `json:"secret,omitempty"`
+	Synced      bool   `json:"synced"`
+	Error       string `json:"error,omitempty"`
+	LastAction  string `json:"lastAction,omitempty"`
 
 	SyncedAt                 time.Time `json:"syncedAt,omitzero"`
 	DueAt                    time.Time `json:"dueAt,omitzero"`
