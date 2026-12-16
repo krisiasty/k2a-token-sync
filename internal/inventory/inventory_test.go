@@ -1,6 +1,7 @@
 package inventory
 
 import (
+	"maps"
 	"strings"
 	"testing"
 
@@ -403,6 +404,51 @@ func TestObjectsThatDoNotDecodeAreReportedAgainstTheirOwnName(t *testing.T) {
 	}
 	if entries[0].InvalidReason == "" {
 		t.Error("a malformed object was accepted")
+	}
+}
+
+// An invalid connection keeps its display name. The metrics label every series
+// with it, so losing it would change the series' identity just as the not-ready
+// alert starts. This covers a spec that decodes but does not resolve, one that
+// does not decode at all, and one with no display name.
+func TestAnInvalidConnectionKeepsItsDisplayName(t *testing.T) {
+	t.Parallel()
+
+	// Each has its own endpoint. Two equal endpoints would be an endpoint
+	// conflict, which is found after a successful decode and so tests nothing.
+	unresolvable := connection("unresolvable", "edge.example.com:6443", "")
+	malformed := connection("malformed", "core.example.com:6443", "")
+	unnamed := connection("unnamed", "spare.example.com:6443", "")
+	for obj, fields := range map[*unstructured.Unstructured]map[string]any{
+		// FromSpec rejects clusterResources without namespaces.
+		unresolvable: {"displayName": "prod-edge", "clusterResources": true},
+		// tokenTTL is a string in the schema, so a number cannot be decoded.
+		malformed: {"displayName": "prod-core", "tokenTTL": int64(720)},
+		unnamed:   {"clusterResources": true},
+	} {
+		spec, ok := obj.Object["spec"].(map[string]any)
+		if !ok {
+			t.Fatal("the fixture no longer has a spec map")
+		}
+		maps.Copy(spec, fields)
+	}
+
+	entries, err := newTestClient(unresolvable, malformed, unnamed).List(t.Context())
+	if err != nil {
+		t.Fatalf("List returned unexpected error: %v", err)
+	}
+	got := byName(t, entries)
+	for name, want := range map[string]string{
+		"unresolvable": "prod-edge",
+		"malformed":    "prod-core",
+		"unnamed":      "unnamed",
+	} {
+		if got[name].InvalidReason == "" {
+			t.Errorf("%s was accepted; the test needs it to be invalid", name)
+		}
+		if got[name].Cluster.DisplayName != want {
+			t.Errorf("%s has DisplayName %q, want %q", name, got[name].Cluster.DisplayName, want)
+		}
 	}
 }
 

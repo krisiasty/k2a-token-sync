@@ -426,6 +426,27 @@ Re-running is safe on a cluster already in service — it is idempotent, updates
 fresh credential. Until it is run, the cluster keeps working; what it loses is the ability to restore ArgoCD's identity
 if something deletes it, which is the `bind` permission described under [Credentials](#credentials).
 
+**The metrics no longer have a `cluster` label.** This changes in chart 0.11.0 and in the k2a-token-sync releases
+after v0.16.3. Upgrade both together. The five `k2a_token_sync_cluster_*` metrics now label each series with
+`cluster_connection` (the ClusterConnection's name) and `argocd_cluster` (the name ArgoCD shows).
+
+The old label caused a clash. In a multi-cluster Prometheus setup, `cluster` usually names the cluster a series was
+collected in, set as an external label. Prometheus does not add an external label to a series that already has that
+label. So these series lost the host cluster's name and seemed to come from the downstream clusters. See
+[issue #123](https://github.com/krisiasty/k2a-token-sync/issues/123).
+
+When you upgrade:
+
+- Change everything that selects or groups these metrics by `cluster` to use `cluster_connection`: queries, dashboards,
+  recording rules, and Alertmanager routes, inhibitions and silences. After the upgrade, these alerts carry the host
+  cluster's external `cluster` label instead. A silence for `cluster="edge-a"` stops matching, and routes that group by
+  `cluster` put all of them under the host cluster.
+- Expect each series' history to split at the upgrade, because its labels change. An alert that is firing at that
+  moment resolves, then fires again under the new labels once its `for:` delay has passed. That is an hour for the
+  expiry alerts.
+- Upgrade the chart and `image.tag` together. The chart's alert rules name clusters through the new labels. Chart 0.11.0
+  with an older image, or an older chart with a newer image, still fires the alerts, but with the cluster names blank.
+
 **Chart 0.9.1 renames its ClusterRole. If k2a-token-sync manages the cluster it runs on, you may need to run bootstrap
 again.** Charts 0.8.0 and 0.9.0 named their ClusterRole and ClusterRoleBinding `k2a-token-sync`, after the release.
 `bootstrap` uses the same names for the ClusterRole and ClusterRoleBinding it creates in each managed cluster. On a
@@ -1174,7 +1195,20 @@ fact, when there is no query engine to ask.
 
 `/metrics` deliberately does not restate any of it. The standard Go and process collectors registered there export every
 one of those numbers already, and export them read at scrape time rather than from a sample up to a second old. What the
-endpoint adds is what nothing else knows — one series per cluster, labelled `cluster`:
+endpoint adds is what nothing else knows: one series per ClusterConnection, with two labels.
+
+- `cluster_connection` is the ClusterConnection's name, the object you can `kubectl get`.
+- `argocd_cluster` is the name ArgoCD shows for the cluster: `spec.displayName`, or the object's name if that is not
+  set.
+
+```text
+k2a_token_sync_cluster_ready{argocd_cluster="prod-edge",cluster_connection="edge-a"} 1
+```
+
+Neither label is called `cluster`, on purpose. In a multi-cluster Prometheus setup, `cluster` usually names the cluster
+a series was collected in, and Prometheus adds that external label only to series that don't already have one. If you
+change a connection's `displayName`, its `argocd_cluster` label changes too, and its series start over under the new
+name. `/status` shows the same name as `displayName`.
 
 | Metric | Meaning |
 | --- | --- |
@@ -1238,7 +1272,8 @@ operator's `ruleSelector` matches on, and which label that is depends entirely o
 | `K2aTokenSyncClusterNotReady` | 15 min | `kubectl describe ccon <name>` names the reason |
 | `K2aTokenSyncServingCertExpiring` | 30 days | schedule a control-plane rotation; this tool cannot fix it |
 
-The first two are `critical`, the rest `warning`.
+The first two are `critical`, the rest `warning`. Each alert names the cluster by `argocd_cluster`, the name you see in
+ArgoCD, and uses `cluster_connection` in the commands it suggests.
 
 Each threshold is set by the lead time its remedy needs, and those differ sharply:
 

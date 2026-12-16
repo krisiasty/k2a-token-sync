@@ -286,8 +286,13 @@ func (c *Client) Reference(ctx context.Context, name string) (corev1.ObjectRefer
 func decode(obj *unstructured.Unstructured) Entry {
 	// Taken from the object rather than from the decoded spec, so that they survive
 	// an object the Go types cannot parse at all.
+	//
+	// The display name is read the same way. The metrics label every series with
+	// it, so a connection must keep it when its spec turns invalid. Otherwise its
+	// series would change identity just as the not-ready alert starts, and the
+	// alert would show a name the operator does not know.
 	entry := Entry{
-		Cluster:    config.Cluster{Name: obj.GetName()},
+		Cluster:    config.Cluster{Name: obj.GetName(), DisplayName: displayName(obj)},
 		Generation: obj.GetGeneration(),
 		Status:     decodeStatus(obj),
 	}
@@ -313,6 +318,16 @@ func decode(obj *unstructured.Unstructured) Entry {
 	cluster.AdoptedRegistration = obj.GetAnnotations()[v1alpha1.AnnotationAdopted] == "true"
 	entry.Cluster = cluster
 	return entry
+}
+
+// displayName returns spec.displayName as written, or the object's name when it
+// is missing or not a string. That is the same default FromSpec applies.
+func displayName(obj *unstructured.Unstructured) string {
+	name, _, err := unstructured.NestedString(obj.Object, "spec", "displayName")
+	if err != nil || name == "" {
+		return obj.GetName()
+	}
+	return name
 }
 
 // decodeStatus decodes the status subtree on its own.

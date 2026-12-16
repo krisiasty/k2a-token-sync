@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"reflect"
@@ -984,7 +985,11 @@ func (s *scheduler) reportLocked() []clusterReport {
 	out := make([]clusterReport, 0, len(s.state))
 	for _, state := range s.state {
 		report := clusterReport{
-			Name:                     state.cluster.Name,
+			Name: state.cluster.Name,
+			// The inventory fills DisplayName even for an invalid spec. The fallback
+			// is for anything else, because an empty label value means no label in
+			// Prometheus, and the series would lose argocd_cluster.
+			DisplayName:              cmp.Or(state.cluster.DisplayName, state.cluster.Name),
 			Endpoint:                 state.cluster.Endpoint,
 			Secret:                   state.status.Secret,
 			LastAction:               state.status.LastAction,

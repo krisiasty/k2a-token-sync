@@ -51,15 +51,16 @@ spec:
             severity: critical
           annotations:
             summary: >-
-              k2a-token-sync's own credential for {{ "{{ $labels.cluster }}" }} expires in under
+              k2a-token-sync's own credential for {{ "{{ $labels.argocd_cluster }}" }} expires in under
               {{ .Values.prometheusRule.selfCredentialExpiryDays }} days
             description: >-
               Renewal has been failing long enough that k2a-token-sync is running out of access to
-              {{ "{{ $labels.cluster }}" }}. ArgoCD is still working and will keep working until its own
+              {{ "{{ $labels.argocd_cluster }}" }}. ArgoCD is still working and will keep working until its own
               credential expires, which is why this is not visible anywhere else. Check the
-              SelfCredentialValid condition on the ClusterConnection for the reason. If the credential
-              does expire, the only way back is re-running 'k2a-token-sync bootstrap' for this cluster
-              with administrative access to it.
+              SelfCredentialValid condition on ClusterConnection {{ "{{ $labels.cluster_connection }}" }} for the reason.
+              If the credential does expire, the only way back is to run 'k2a-token-sync bootstrap' again
+              for ClusterConnection {{ "{{ $labels.cluster_connection }}" }}, with administrative access to
+              the cluster.
 
         # ArgoCD's own credential. Reissue happens at half life — tokenTTL
         # defaults to 30 days, so reissue at 15 — and the remedy usually needs
@@ -74,12 +75,13 @@ spec:
             severity: critical
           annotations:
             summary: >-
-              ArgoCD's credential for {{ "{{ $labels.cluster }}" }} expires in under
+              ArgoCD's credential for {{ "{{ $labels.argocd_cluster }}" }} expires in under
               {{ .Values.prometheusRule.tokenExpiryDays }} days
             description: >-
               A credential this close to expiry means reissue has been failing since half its lifetime,
-              and ArgoCD loses access to {{ "{{ $labels.cluster }}" }} when it lapses. Check the Ready
-              condition on the ClusterConnection and the pod's logs for the failing pass.
+              and ArgoCD loses access to {{ "{{ $labels.argocd_cluster }}" }} when it lapses. Check the Ready
+              condition on ClusterConnection {{ "{{ $labels.cluster_connection }}" }} and the pod's logs for the failing
+              pass.
 
         # Passes failing while every expiry timestamp still looks healthy —
         # the state in which nothing else here fires yet. Reconciliation is
@@ -94,13 +96,13 @@ spec:
             severity: warning
           annotations:
             summary: >-
-              No k2a-token-sync pass has succeeded for {{ "{{ $labels.cluster }}" }} in over
+              No k2a-token-sync pass has succeeded for {{ "{{ $labels.argocd_cluster }}" }} in over
               {{ .Values.prometheusRule.staleSyncMinutes }} minutes
             description: >-
               Reconciliation runs every five minutes, so this is at least three consecutive failures.
               The credentials are still valid — this fires well before any of the expiry alerts — so it
-              is the earliest warning that something is wrong. Check the pod's logs and the
-              ClusterConnection's conditions.
+              is the earliest warning that something is wrong. Check the pod's logs and the conditions
+              on ClusterConnection {{ "{{ $labels.cluster_connection }}" }}.
 
         # Anything else, including a spec the tool refuses to reconcile: an
         # invalid spec or two connections claiming one Secret both land here and
@@ -111,11 +113,11 @@ spec:
           labels:
             severity: warning
           annotations:
-            summary: ArgoCD has no current registration for {{ "{{ $labels.cluster }}" }}
+            summary: ArgoCD has no current registration for {{ "{{ $labels.argocd_cluster }}" }}
             description: >-
               k2a-token-sync reports this cluster as not registered. A spec it refuses to reconcile —
               an invalid field, or two ClusterConnections claiming the same Secret — will stay this way
-              until a person fixes it. 'kubectl describe ccon {{ "{{ $labels.cluster }}" }}' names the
+              until a person fixes it. 'kubectl describe ccon {{ "{{ $labels.cluster_connection }}" }}' names the
               reason in its conditions and events.
 
         # The one rule here that is not about a deadline. A CRD older than the
@@ -154,7 +156,7 @@ spec:
             severity: warning
           annotations:
             summary: >-
-              The API server certificate at {{ "{{ $labels.cluster }}" }} expires in under
+              The API server certificate at {{ "{{ $labels.argocd_cluster }}" }} expires in under
               {{ .Values.prometheusRule.servingCertExpiryDays }} days
             description: >-
               When it lapses ArgoCD's TLS handshake fails no matter how fresh the token is, and
