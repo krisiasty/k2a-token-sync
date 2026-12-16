@@ -36,6 +36,7 @@ jobs:
           persist-credentials: false
 
       - name: setup go
+        id: setup-go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -69,6 +70,24 @@ jobs:
       - name: go build
         run: go build ./...
 
+      # The Windows build below has its own build cache. setup-go's cache never
+      # holds Windows objects: on a PR its key matches main's exactly, so it is
+      # restored but never saved again. Without this cache, every run compiled
+      # all dependencies for Windows from scratch, which took about two minutes.
+      #
+      # The key changes with the Go version and go.sum, which is when the
+      # dependencies need rebuilding. restore-keys starts a new key from the
+      # previous cache, so only the changed dependencies are compiled. Go removes
+      # cache entries that have not been used for five days, so it does not grow
+      # without limit.
+      - name: restore the Windows build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/go-build-windows
+          key: go-build-windows-${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            go-build-windows-${{ steps.setup-go.outputs.go-version }}-
+
       # Releases ship Windows binaries, but no job runs on Windows. Building for
       # it here catches a Windows compile error in the PR, not in the release.
       # go vet also type-checks the test files. CGO is off, as in .goreleaser.yaml.
@@ -77,6 +96,9 @@ jobs:
           CGO_ENABLED: "0"
           GOOS: windows
         run: |
+          # The cache step above saves this directory. It is set here, because
+          # env: values do not expand ~ and Go needs an absolute path.
+          export GOCACHE="${HOME}/.cache/go-build-windows"
           for arch in amd64 arm64; do
             GOARCH="${arch}" go build ./...
             GOARCH="${arch}" go vet ./...
