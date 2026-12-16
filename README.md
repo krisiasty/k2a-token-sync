@@ -207,7 +207,7 @@ helm install k2a-token-sync-crds oci://ghcr.io/krisiasty/charts/k2a-token-sync-c
 # 2. the application
 helm install k2a-token-sync oci://ghcr.io/krisiasty/charts/k2a-token-sync \
   --namespace k2a-token-sync \
-  --set image.tag=v0.16.3
+  --set image.tag=v0.17.0
 ```
 
 **Two charts because the CRD is cluster-scoped and the application is not.** One instance serves one ArgoCD, so
@@ -224,7 +224,7 @@ you get it wrong — it reports the missing CRD, names the remedy, and recovers 
 | Value | Default | Description |
 | --- | --- | --- |
 | `image.repository` | `ghcr.io/krisiasty/k2a-token-sync` | Image repository |
-| `image.tag` | **required** | Released version to deploy, e.g. `v0.16.3`. Rendering fails if unset |
+| `image.tag` | **required** | Released version to deploy, e.g. `v0.17.0`. Rendering fails if unset |
 | `argocdNamespace` | `argocd` | Namespace of the ArgoCD instance served; all cluster Secrets go here |
 | `restrictedRBAC.enabled` | `false` | Make restricted Secret patch durable across Helm upgrades |
 | `health.port` | `8080` | Port for `/livez`, `/readyz`, `/status` and `/metrics` |
@@ -312,7 +312,7 @@ To return deliberately to unrestricted mode, restore broad permission before del
 ```bash
 helm upgrade k2a-token-sync oci://ghcr.io/krisiasty/charts/k2a-token-sync \
   --namespace k2a-token-sync \
-  --set image.tag=v0.16.3 \
+  --set image.tag=v0.17.0 \
   --set restrictedRBAC.enabled=false
 kubectl -n argocd delete rolebinding k2a-token-sync-restricted
 kubectl -n argocd delete role k2a-token-sync-restricted
@@ -331,7 +331,7 @@ helm upgrade k2a-token-sync-crds oci://ghcr.io/krisiasty/charts/k2a-token-sync-c
 # 2. the application
 helm upgrade k2a-token-sync oci://ghcr.io/krisiasty/charts/k2a-token-sync \
   --namespace k2a-token-sync \
-  --set image.tag=v0.16.3 --wait --timeout 5m
+  --set image.tag=v0.17.0 --wait --timeout 5m
 ```
 
 **The CRD comes first.** The API server prunes anything its schema does not know, so a new binary against an old
@@ -372,7 +372,7 @@ without any ownership metadata of its own. The new chart therefore cannot simply
 # 1. the application chart, which no longer carries a CRD.
 #    The existing CRD is untouched: Helm never managed it, so it has nothing to remove.
 helm upgrade k2a-token-sync oci://ghcr.io/krisiasty/charts/k2a-token-sync \
-  --namespace k2a-token-sync --set image.tag=v0.16.3
+  --namespace k2a-token-sync --set image.tag=v0.17.0
 
 # 2. adopt the existing CRD into the new chart
 helm install k2a-token-sync-crds oci://ghcr.io/krisiasty/charts/k2a-token-sync-crds \
@@ -426,9 +426,9 @@ Re-running is safe on a cluster already in service — it is idempotent, updates
 fresh credential. Until it is run, the cluster keeps working; what it loses is the ability to restore ArgoCD's identity
 if something deletes it, which is the `bind` permission described under [Credentials](#credentials).
 
-**The metrics no longer have a `cluster` label.** This changes in chart 0.11.0 and in the k2a-token-sync releases
-after v0.16.3. Upgrade both together. The five `k2a_token_sync_cluster_*` metrics now label each series with
-`cluster_connection` (the ClusterConnection's name) and `argocd_cluster` (the name ArgoCD shows).
+**The metrics no longer have a `cluster` label.** This changes in chart 0.11.0 and k2a-token-sync v0.17.0. Upgrade both
+together. The five `k2a_token_sync_cluster_*` metrics now label each series with `cluster_connection` (the
+ClusterConnection's name) and `argocd_cluster` (the name ArgoCD shows).
 
 The old label caused a clash. In a multi-cluster Prometheus setup, `cluster` usually names the cluster a series was
 collected in, set as an external label. Prometheus does not add an external label to a series that already has that
@@ -509,7 +509,7 @@ spec:
     helm:
       values: |
         image:
-          tag: "v0.16.3"      # required; the release to deploy
+          tag: "v0.17.0"      # required; the release to deploy
   destination:
     server: https://kubernetes.default.svc
     namespace: k2a-token-sync
@@ -575,7 +575,7 @@ own chart, so this gives you two files. Apply the CRD first:
 helm template k2a-token-sync-crds ./charts/k2a-token-sync-crds \
   --namespace k2a-token-sync > k2a-token-sync-crds.yaml
 helm template k2a-token-sync ./charts/k2a-token-sync \
-  --namespace k2a-token-sync --set image.tag=v0.16.3 > k2a-token-sync.yaml
+  --namespace k2a-token-sync --set image.tag=v0.17.0 > k2a-token-sync.yaml
 ```
 
 ## Configuration
@@ -1386,7 +1386,7 @@ golangci-lint run
 
 # image.tag is required, so the chart needs one to render — any value will do
 # when you are only checking the templates
-helm lint charts/k2a-token-sync --set image.tag=v0.16.3
+helm lint charts/k2a-token-sync --set image.tag=v0.17.0
 ```
 
 The versions in the examples above are illustrative — deploy whatever is current, which is listed on the
