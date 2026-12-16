@@ -67,6 +67,29 @@ prometheusRule:
   # and a control-plane restart — so this is notice to schedule the work.
   servingCertExpiryDays: 30
 
+# A ServiceMonitor, so prometheus-operator scrapes /metrics through the chart's
+# Service.
+#
+# Off by default for the same reason as prometheusRule: it is a
+# monitoring.coreos.com resource, and an install fails on a cluster without
+# prometheus-operator's CRDs.
+serviceMonitor:
+  enabled: false
+
+  # Where to put the ServiceMonitor. Defaults to the release namespace. Set this
+  # when prometheus-operator only watches a particular namespace. It still finds
+  # the Service in the release namespace.
+  namespace: ""
+
+  # Labels the operator's serviceMonitorSelector matches on. Most installations
+  # need at least one, and which one depends on the installation.
+  additionalLabels: {}
+
+  # How often to scrape, and how long to wait, e.g. "30s". Empty means the
+  # operator's own defaults.
+  interval: ""
+  scrapeTimeout: ""
+
 resources:
   requests:
     cpu: 10m

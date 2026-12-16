@@ -228,6 +228,8 @@ you get it wrong — it reports the missing CRD, names the remedy, and recovers 
 | `argocdNamespace` | `argocd` | Namespace of the ArgoCD instance served; all cluster Secrets go here |
 | `restrictedRBAC.enabled` | `false` | Make restricted Secret patch durable across Helm upgrades |
 | `health.port` | `8080` | Port for `/livez`, `/readyz`, `/status` and `/metrics` |
+| `serviceMonitor.enabled` | `false` | Render a ServiceMonitor for prometheus-operator, see [Health and observability](#health-and-observability) |
+| `prometheusRule.enabled` | `false` | Render the alert rules as a PrometheusRule, see [Alerting](#alerting) |
 
 There is nothing here about clusters, and that is the point: the inventory lives in the API, so adding one needs no
 release upgrade.
@@ -1188,11 +1190,24 @@ correct whenever it runs. A deadline that is not yet known is **absent rather th
 would fire every expiry alert at once for a cluster that has simply never published.
 
 The chart renders a ClusterIP Service, so the endpoint has an address that survives a rollout:
-`http://<release>.<namespace>.svc.cluster.local:8080/metrics`. That is the whole of the scrape setup, and it is
-deliberate — there are no `prometheus.io/scrape` annotations and no ServiceMonitor. Both exist to feed Prometheus's own
-service discovery, so both are inert for a collector that takes a static endpoint list, and shipping both would invite
-two scrapers finding the same pod twice. Under prometheus-operator, a ServiceMonitor selecting this Service is the
-addition to make.
+`http://<release>.<namespace>.svc.cluster.local:8080/metrics`. A collector that takes a static list of endpoints, such
+as Vector's `prometheus_scrape`, can use that address directly.
+
+With prometheus-operator, turn on the chart's ServiceMonitor. It is off by default, because it is a
+`monitoring.coreos.com` resource and an install fails on a cluster without prometheus-operator's CRDs:
+
+```bash
+helm upgrade k2a-token-sync ... \
+  --set serviceMonitor.enabled=true \
+  --set serviceMonitor.additionalLabels.release=kube-prometheus-stack
+```
+
+`additionalLabels` is what the operator's `serviceMonitorSelector` matches on, and which label it needs depends on the
+installation. `serviceMonitor.namespace` puts the ServiceMonitor in another namespace if the operator only watches
+that one. `serviceMonitor.interval` and `serviceMonitor.scrapeTimeout` override the operator's defaults.
+
+The chart has no `prometheus.io/scrape` annotations. Only Prometheus's own service discovery reads them, and with the
+ServiceMonitor as well, two scrapers would find the same pod.
 
 Logs are JSON via `log/slog`. Credential material is never logged.
 
