@@ -39,9 +39,9 @@ spec:
         #
         # Fourteen days because the remedy is a person with administrative
         # access to the downstream cluster, which may mean another team and a
-        # change window. selfTokenTTL defaults to 90 days and is renewed on
-        # every successful pass, so reaching this point means renewal has been
-        # failing for about ten weeks already.
+        # change window. selfTokenTTL defaults to 90 days and is renewed once
+        # a day, so reaching this point means renewal has been failing for
+        # about ten weeks already.
         - alert: K2aTokenSyncSelfCredentialExpiring
           expr: |
             k2a_token_sync_cluster_self_credential_expiration_timestamp_seconds - time()

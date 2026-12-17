@@ -50,9 +50,9 @@ spec:
   # ArgoCD's credential, reissued at half life.
   tokenTTL: "720h" # 30d
 
-  # k2a-token-sync's own credential, renewed on every pass. Also the downtime budget:
-  # if k2a-token-sync does not run for this long, the cluster needs bootstrapping
-  # again.
+  # k2a-token-sync's own credential, renewed once a day. Also the downtime budget,
+  # less up to that day: if k2a-token-sync does not run for this long, the cluster
+  # needs bootstrapping again.
   selfTokenTTL: "2160h" # 90d
 
   # How much serving-certificate lifetime remains before k2a-token-sync warns.
