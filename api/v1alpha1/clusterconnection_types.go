@@ -335,9 +335,9 @@ type ClusterConnectionSpec struct {
 	TokenTTL string `json:"tokenTTL,omitempty"`
 
 	// SelfTokenTTL is the lifetime requested for k2a-token-sync's own credential,
-	// renewed on every successful pass. It is therefore also the downtime
-	// budget: if k2a-token-sync does not run for this long, it locks itself out and
-	// the cluster must be bootstrapped again.
+	// renewed once a day. It is therefore also the downtime budget, less up to
+	// that day: if k2a-token-sync does not run for this long, it locks itself out
+	// and the cluster must be bootstrapped again.
 	//
 	// +optional
 	// +kubebuilder:default="2160h"

@@ -107,8 +107,8 @@ type Cluster struct {
 	TokenTTL time.Duration
 
 	// SelfTokenTTL is the requested lifetime of k2a-token-sync's own credential,
-	// renewed on every successful pass, and therefore also the length of an
-	// outage k2a-token-sync can recover from unaided.
+	// renewed once a day, and therefore also, less up to that day, the length
+	// of an outage k2a-token-sync can recover from unaided.
 	SelfTokenTTL time.Duration
 
 	// ExpiryWarnThreshold controls when k2a-token-sync starts warning about the

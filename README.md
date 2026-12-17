@@ -1279,7 +1279,7 @@ Each threshold is set by the lead time its remedy needs, and those differ sharpl
 
 - **14 days** on the self credential, because the remedy is a person with administrative access to the
   downstream cluster — possibly another team, and a change window. `selfTokenTTL` defaults to 90 days and is
-  renewed on every successful pass, so reaching 14 means renewal has already been failing for about ten weeks.
+  renewed once a day, so reaching 14 means renewal has already been failing for about ten weeks.
 - **3 days** on ArgoCD's credential, because reissue happens at half life — `tokenTTL` defaults to 30 days, so
   reissue at 15 — and the remedy usually needs no human once the underlying cause clears.
 - **15 minutes** on both liveness conditions: reconciliation is every five minutes, so that is three missed
