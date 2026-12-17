@@ -7,7 +7,7 @@
 # step leaves behind:
 #
 #   1. install the last published CRD chart, which serves v1alpha1 only, check
-#      that the rewrite step fails as documented while the inventory is empty,
+#      that the rewrite step is harmless while the inventory is empty,
 #      and create a ClusterConnection through it, status included;
 #   2. upgrade to the CRD chart in this tree, and read the object back through
 #      both versions — same uid, same spec, same status;
@@ -84,12 +84,16 @@ helm install k2a-token-sync-crds oci://ghcr.io/krisiasty/charts/k2a-token-sync-c
   --version "${FROM_VERSION}" --namespace "${NS}" --wait
 kubectl wait --for condition=established --timeout=60s "crd/${CRD}"
 
-step "the rewrite step on an empty inventory fails as the README says, changing nothing"
+# kubectl versions differ here: some replace nothing and succeed, others fail
+# with "no objects passed to replace". The README allows for both, so this
+# accepts both, and fails on anything else.
+step "the rewrite step on an empty inventory does nothing, as the README says"
 if out=$(kubectl get clusterconnections.k2a-token-sync.io --all-namespaces -o json | kubectl replace -f - 2>&1); then
-  fail "rewriting an empty inventory succeeded; the README says it fails"
+  echo "succeeded, having replaced nothing: '${out}'"
+else
+  echo "${out}"
+  grep -q "no objects passed to replace" <<<"${out}" || fail "an empty inventory failed for a reason the README does not give"
 fi
-echo "${out}"
-grep -q "no objects passed to replace" <<<"${out}" || fail "an empty inventory failed for a reason the README does not give"
 
 step "create a ClusterConnection through v1alpha1, with a status"
 sed 's#k2a-token-sync.io/v1beta1#k2a-token-sync.io/v1alpha1#' examples/cluster-connection.yaml |

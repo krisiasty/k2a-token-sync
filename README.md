@@ -401,9 +401,9 @@ kubectl patch crd clusterconnections.k2a-token-sync.io --subresource=status --ty
 Upgrading the CRD alone does not rewrite anything: an object stays stored at `v1alpha1` until something writes it, and
 the CRD's `status.storedVersions` goes on listing `v1alpha1` for exactly that reason. Step 2 is the write, and step 3
 records that it has happened. Step 2 is safe to repeat; if it reports a conflict because k2a-token-sync updated a status
-in between, run it again. With no ClusterConnections at all it fails with `no objects passed to replace`: there is
-nothing to rewrite, so go on to step 3. Do not run step 3 first: it would let the next release drop a version objects
-are still stored at.
+in between, run it again. With no ClusterConnections at all there is nothing to rewrite: depending on the kubectl
+version it does nothing or fails with `no objects passed to replace`, and either way step 3 is next. Do not run step 3
+first: it would let the next release drop a version objects are still stored at.
 
 Skipping all of this is not dangerous, only blocking. The release that removes `v1alpha1` cannot be applied while
 `storedVersions` still lists it — the API server refuses the CRD upgrade, and nothing is lost. Run steps 2 and 3 and
