@@ -1403,6 +1403,18 @@ Every binary embeds the dependency license texts and attribution notices generat
 Run `k2a-token-sync licenses` to print them. Release archives also contain `LICENSE`, `NOTICE` and
 `THIRD_PARTY_NOTICES` as separate files.
 
+Each release also carries a software bill of materials (SBOM) for every archive and for every image platform, in
+CycloneDX 1.6 JSON, which Dependency-Track and most SBOM tools can import:
+
+| File | Describes |
+| --- | --- |
+| `<archive>.cdx.json` | The Go modules linked into that archive's binary, with their licenses |
+| `k2a-token-sync_X.Y.Z_image_linux_<arch>.cdx.json` | The same for that image platform, plus its Debian packages |
+
+`<archive>` is the archive's full file name, such as `k2a-token-sync_X.Y.Z_linux_amd64.tar.gz`. The archive SBOMs are
+listed in `checksums.txt`. The image SBOMs are not: they are generated from the pushed image after the release is
+created.
+
 Everything that release path pulls in is pinned to something that cannot move: actions to full commit SHAs, images to
 digests, and downloaded release tools to exact versions and committed SHA-256 checksums. A tag or release asset can be
 replaced by its owner, and this is a binary that holds `cluster-admin` on every cluster it manages — so what goes into it
