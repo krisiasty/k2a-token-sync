@@ -31,7 +31,7 @@ func (s staticReferencer) Reference(context.Context, string) (corev1.ObjectRefer
 
 func clusterConnectionRef() corev1.ObjectReference {
 	return corev1.ObjectReference{
-		APIVersion: "k2a-token-sync.io/v1alpha1",
+		APIVersion: "k2a-token-sync.io/v1beta1",
 		Kind:       "ClusterConnection",
 		Namespace:  testNamespace,
 		Name:       "standalone-1",

@@ -21,7 +21,7 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 	"sigs.k8s.io/yaml"
 
-	"github.com/krisiasty/k2a-token-sync/api/v1alpha1"
+	"github.com/krisiasty/k2a-token-sync/api/v1beta1"
 	"github.com/krisiasty/k2a-token-sync/internal/config"
 	"github.com/krisiasty/k2a-token-sync/internal/inventory"
 )
@@ -47,7 +47,7 @@ func TestRenderedConnectionIsMinimalAndComplete(t *testing.T) {
 	}
 	got := string(raw)
 
-	want := `apiVersion: k2a-token-sync.io/v1alpha1
+	want := `apiVersion: k2a-token-sync.io/v1beta1
 kind: ClusterConnection
 metadata:
   name: standalone-1
@@ -93,7 +93,7 @@ func TestPrintedManifestMatchesWhatWouldBeApplied(t *testing.T) {
 	if err != nil {
 		t.Fatalf("renderConnection returned unexpected error: %v", err)
 	}
-	var printed v1alpha1.ClusterConnection
+	var printed v1beta1.ClusterConnection
 	if err := yaml.UnmarshalStrict(raw, &printed); err != nil {
 		t.Fatalf("the rendered manifest does not decode into the API type: %v", err)
 	}
@@ -209,7 +209,7 @@ func TestARenderedManifestCarriesItsScoping(t *testing.T) {
 	}
 
 	// What is printed must still be what would be applied.
-	var printed v1alpha1.ClusterConnection
+	var printed v1beta1.ClusterConnection
 	if err := yaml.UnmarshalStrict(raw, &printed); err != nil {
 		t.Fatalf("the rendered manifest does not decode into the API type: %v", err)
 	}
@@ -248,7 +248,7 @@ func TestAnUnscopedManifestStatesNoScoping(t *testing.T) {
 // because the endpoint is not what those tests vary.
 func connectionAt(name, endpoint string) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "k2a-token-sync.io/v1alpha1",
+		"apiVersion": "k2a-token-sync.io/v1beta1",
 		"kind":       "ClusterConnection",
 		"metadata":   map[string]any{"name": name, "namespace": "k2a-token-sync"},
 		"spec":       map[string]any{"endpoint": endpoint},

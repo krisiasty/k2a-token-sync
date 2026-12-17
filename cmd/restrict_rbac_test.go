@@ -58,7 +58,7 @@ func commandBaselineObjects(names hardening.Names) []runtime.Object {
 
 func restrictionConnectionObject(namespace, name, endpoint, secretName string) *unstructured.Unstructured {
 	obj := &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "k2a-token-sync.io/v1alpha1",
+		"apiVersion": "k2a-token-sync.io/v1beta1",
 		"kind":       "ClusterConnection",
 		"metadata": map[string]any{
 			"name": name, "namespace": namespace,

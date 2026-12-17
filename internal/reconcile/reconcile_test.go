@@ -10,7 +10,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
-	"github.com/krisiasty/k2a-token-sync/api/v1alpha1"
+	"github.com/krisiasty/k2a-token-sync/api/v1beta1"
 	"github.com/krisiasty/k2a-token-sync/internal/argocd"
 	"github.com/krisiasty/k2a-token-sync/internal/config"
 )
@@ -66,7 +66,7 @@ func TestArgoCDSecretError(t *testing.T) {
 func TestReplacedCredentialIsAFailureWithTheDigestStillRecorded(t *testing.T) {
 	t.Parallel()
 
-	var status v1alpha1.ClusterConnectionStatus
+	var status v1beta1.ClusterConnectionStatus
 	recordFingerprint(&status, argocd.Fingerprint{
 		Server:         "https://10.1.0.10:6443",
 		CredentialHash: "the-digest-this-tool-published",
@@ -74,9 +74,9 @@ func TestReplacedCredentialIsAFailureWithTheDigestStillRecorded(t *testing.T) {
 
 	err := fmt.Errorf("%w: overwritten", errCredentialReplaced)
 
-	if got := reasonFor(err); got != v1alpha1.ReasonCredentialReplaced {
+	if got := reasonFor(err); got != v1beta1.ReasonCredentialReplaced {
 		t.Errorf("reasonFor = %q, want %q — EndpointUnreachable would blame the wrong thing",
-			got, v1alpha1.ReasonCredentialReplaced)
+			got, v1beta1.ReasonCredentialReplaced)
 	}
 	if status.AppliedCredentialHash != "the-digest-this-tool-published" {
 		t.Errorf("recorded digest = %q, want what was published", status.AppliedCredentialHash)
@@ -101,29 +101,29 @@ func TestReasonForNamesACauseOnlyWhenItKnowsOne(t *testing.T) {
 		err  error
 		want string
 	}{
-		{"never bootstrapped", errNoCredential, v1alpha1.ReasonAwaitingCredential},
-		{"locked out", errCredentialExpired, v1alpha1.ReasonCredentialExpired},
-		{"certificate unusable", errCertificateInvalid, v1alpha1.ReasonCertificateInvalid},
-		{"minted credential refused", errCredentialRejected, v1alpha1.ReasonCredentialRejected},
-		{"published credential overwritten", errCredentialReplaced, v1alpha1.ReasonCredentialReplaced},
+		{"never bootstrapped", errNoCredential, v1beta1.ReasonAwaitingCredential},
+		{"locked out", errCredentialExpired, v1beta1.ReasonCredentialExpired},
+		{"certificate unusable", errCertificateInvalid, v1beta1.ReasonCertificateInvalid},
+		{"minted credential refused", errCredentialRejected, v1beta1.ReasonCredentialRejected},
+		{"published credential overwritten", errCredentialReplaced, v1beta1.ReasonCredentialReplaced},
 
 		// The case that motivated this: the API server answered and said no.
 		// Reported as unreachable, it sends the reader to the network.
-		{"rbac refusal", forbidden, v1alpha1.ReasonPermissionDenied},
+		{"rbac refusal", forbidden, v1beta1.ReasonPermissionDenied},
 		{"rbac refusal, wrapped", fmt.Errorf("creating clusterrolebinding: %w", forbidden),
-			v1alpha1.ReasonPermissionDenied},
+			v1beta1.ReasonPermissionDenied},
 
 		// The only shape of error that actually establishes the endpoint could
 		// not be reached. client-go wraps dial failures in *url.Error.
 		{"dial failure", &url.Error{Op: "Get", URL: "https://10.1.0.10:6443/api",
 			Err: errors.New("dial tcp 10.1.0.10:6443: connect: connection refused")},
-			v1alpha1.ReasonEndpointUnreachable},
+			v1beta1.ReasonEndpointUnreachable},
 
 		// Anything unrecognised says only that the pass failed. A future error
 		// nobody classifies inherits an honest reason rather than a wrong one,
 		// which is the whole point of the default.
 		{"unclassified", errors.New("reading the cluster CA: configmap has no ca.crt entry"),
-			v1alpha1.ReasonReconcileFailed},
+			v1beta1.ReasonReconcileFailed},
 	}
 
 	for _, tc := range tests {
@@ -151,7 +151,7 @@ func TestOnlyATransportFailureClaimsTheEndpointIsUnreachable(t *testing.T) {
 		apierrors.NewConflict(schema.GroupResource{Resource: "secrets"}, "cluster-x", errors.New("conflict")),
 	}
 	for _, err := range notEndpointFailures {
-		if got := reasonFor(err); got == v1alpha1.ReasonEndpointUnreachable {
+		if got := reasonFor(err); got == v1beta1.ReasonEndpointUnreachable {
 			t.Errorf("reasonFor(%v) claimed the endpoint was unreachable", err)
 		}
 	}

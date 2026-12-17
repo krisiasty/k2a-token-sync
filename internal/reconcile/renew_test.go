@@ -17,7 +17,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
-	"github.com/krisiasty/k2a-token-sync/api/v1alpha1"
+	"github.com/krisiasty/k2a-token-sync/api/v1beta1"
 	"github.com/krisiasty/k2a-token-sync/internal/config"
 	"github.com/krisiasty/k2a-token-sync/internal/k8s"
 )
@@ -212,7 +212,7 @@ func TestRenewalThatFailsVerificationKeepsTheWorkingCredential(t *testing.T) {
 		return fake.NewClientset(), nil
 	})
 
-	status := v1alpha1.ClusterConnectionStatus{
+	status := v1beta1.ClusterConnectionStatus{
 		SelfCredentialExpiresAt: &metav1.Time{Time: expires},
 	}
 	access := &clusterAccess{client: downstreamClient, ca: testCA, expiresAt: expires}
@@ -257,7 +257,7 @@ func TestRenewalStoresAVerifiedCredential(t *testing.T) {
 		return fake.NewClientset(rootCA()), nil
 	})
 
-	status := v1alpha1.ClusterConnectionStatus{
+	status := v1beta1.ClusterConnectionStatus{
 		SelfCredentialExpiresAt: &metav1.Time{Time: oldExpiry},
 	}
 	access := &clusterAccess{client: downstreamClient, ca: testCA, expiresAt: oldExpiry}
@@ -312,8 +312,8 @@ func TestAccessReportsAnExpiredCredential(t *testing.T) {
 	if !errors.Is(err, errCredentialExpired) {
 		t.Fatalf("error = %v, want it to wrap errCredentialExpired", err)
 	}
-	if got := reasonFor(err); got != v1alpha1.ReasonCredentialExpired {
-		t.Errorf("reasonFor() = %q, want %q", got, v1alpha1.ReasonCredentialExpired)
+	if got := reasonFor(err); got != v1beta1.ReasonCredentialExpired {
+		t.Errorf("reasonFor() = %q, want %q", got, v1beta1.ReasonCredentialExpired)
 	}
 }
 
@@ -372,7 +372,7 @@ func TestRenewalFailuresAreRecordedOnTheObject(t *testing.T) {
 				failsTo(downstreamClient, "create", "serviceaccounts", "serviceaccounts/token is forbidden")
 			},
 			verifyWith: func() (kubernetes.Interface, error) { return fake.NewClientset(rootCA()), nil },
-			wantReason: v1alpha1.ReasonRenewalMintFailed,
+			wantReason: v1beta1.ReasonRenewalMintFailed,
 		},
 		{
 			// Minted, but it does not work — the case that must never overwrite a
@@ -380,7 +380,7 @@ func TestRenewalFailuresAreRecordedOnTheObject(t *testing.T) {
 			name:       "the replacement does not work",
 			breaks:     func(_ *fake.Clientset, _ *fake.Clientset) {},
 			verifyWith: func() (kubernetes.Interface, error) { return fake.NewClientset(), nil },
-			wantReason: v1alpha1.ReasonRenewalUnverified,
+			wantReason: v1beta1.ReasonRenewalUnverified,
 		},
 		{
 			// Minted and verified, but this tool cannot write its own namespace.
@@ -390,7 +390,7 @@ func TestRenewalFailuresAreRecordedOnTheObject(t *testing.T) {
 				failsTo(local, "create", "secrets", "secrets is forbidden")
 			},
 			verifyWith: func() (kubernetes.Interface, error) { return fake.NewClientset(rootCA()), nil },
-			wantReason: v1alpha1.ReasonRenewalNotStored,
+			wantReason: v1beta1.ReasonRenewalNotStored,
 		},
 	}
 
@@ -409,7 +409,7 @@ func TestRenewalFailuresAreRecordedOnTheObject(t *testing.T) {
 			r := newReconciler(local, tc.verifyWith)
 			r.now = func() time.Time { return now }
 
-			status := v1alpha1.ClusterConnectionStatus{
+			status := v1beta1.ClusterConnectionStatus{
 				SelfCredentialExpiresAt: &metav1.Time{Time: expires},
 				SelfCredentialIssuedAt:  &metav1.Time{Time: issued},
 			}
@@ -417,7 +417,7 @@ func TestRenewalFailuresAreRecordedOnTheObject(t *testing.T) {
 
 			r.maintainSelfCredential(t.Context(), cluster, access, &status, r.logger, now)
 
-			condition := meta.FindStatusCondition(status.Conditions, v1alpha1.ConditionSelfCredentialValid)
+			condition := meta.FindStatusCondition(status.Conditions, v1beta1.ConditionSelfCredentialValid)
 			if condition == nil {
 				t.Fatal("renewal failed without saying so on the object")
 			}
@@ -473,7 +473,7 @@ func TestAFailingRenewalWithHeadroomDoesNotUnsettleReady(t *testing.T) {
 	r := newReconciler(local, func() (kubernetes.Interface, error) { return fake.NewClientset(rootCA()), nil })
 	r.now = func() time.Time { return now }
 
-	status := v1alpha1.ClusterConnectionStatus{
+	status := v1beta1.ClusterConnectionStatus{
 		SelfCredentialExpiresAt: &metav1.Time{Time: expires},
 		SelfCredentialIssuedAt:  &metav1.Time{Time: issued},
 	}
@@ -481,7 +481,7 @@ func TestAFailingRenewalWithHeadroomDoesNotUnsettleReady(t *testing.T) {
 
 	r.maintainSelfCredential(t.Context(), cluster, access, &status, r.logger, now)
 
-	if !meta.IsStatusConditionFalse(status.Conditions, v1alpha1.ConditionSelfCredentialValid) {
+	if !meta.IsStatusConditionFalse(status.Conditions, v1beta1.ConditionSelfCredentialValid) {
 		t.Error("a failing renewal was not reported at all")
 	}
 	if _, _, threatened := selfCredentialThreatensAccess(cluster, status, now); threatened {
@@ -530,18 +530,18 @@ func TestASuccessfulRenewalClearsTheCondition(t *testing.T) {
 	r := newReconciler(local, func() (kubernetes.Interface, error) { return fake.NewClientset(rootCA()), nil })
 	r.now = func() time.Time { return now }
 
-	status := v1alpha1.ClusterConnectionStatus{
+	status := v1beta1.ClusterConnectionStatus{
 		SelfCredentialExpiresAt: &metav1.Time{Time: expires},
 		SelfCredentialIssuedAt:  &metav1.Time{Time: issued},
 	}
 	// Left over from an earlier failure.
-	setCondition(&status, v1alpha1.ConditionSelfCredentialValid, metav1.ConditionFalse,
-		v1alpha1.ReasonRenewalMintFailed, "an earlier failure", 1)
+	setCondition(&status, v1beta1.ConditionSelfCredentialValid, metav1.ConditionFalse,
+		v1beta1.ReasonRenewalMintFailed, "an earlier failure", 1)
 
 	access := &clusterAccess{client: downstreamClient, ca: testCA, expiresAt: expires}
 	r.maintainSelfCredential(t.Context(), cluster, access, &status, r.logger, now)
 
-	if !meta.IsStatusConditionTrue(status.Conditions, v1alpha1.ConditionSelfCredentialValid) {
+	if !meta.IsStatusConditionTrue(status.Conditions, v1beta1.ConditionSelfCredentialValid) {
 		t.Error("a successful renewal left the object still reporting a failure")
 	}
 }
@@ -563,12 +563,12 @@ func TestAFailingRenewalWithNoRecordedExpiryIsTreatedAsUrgent(t *testing.T) {
 	r := newReconciler(local, func() (kubernetes.Interface, error) { return fake.NewClientset(rootCA()), nil })
 	r.now = func() time.Time { return now }
 
-	var status v1alpha1.ClusterConnectionStatus
+	var status v1beta1.ClusterConnectionStatus
 	access := &clusterAccess{client: downstreamClient, ca: testCA}
 
 	r.maintainSelfCredential(t.Context(), cluster, access, &status, r.logger, now)
 
-	condition := meta.FindStatusCondition(status.Conditions, v1alpha1.ConditionSelfCredentialValid)
+	condition := meta.FindStatusCondition(status.Conditions, v1beta1.ConditionSelfCredentialValid)
 	if condition == nil || condition.Status != metav1.ConditionFalse {
 		t.Fatal("a failing renewal was not reported")
 	}
@@ -605,7 +605,7 @@ func TestAnUnknownExpiryClearsWhatStatusRemembered(t *testing.T) {
 	r := newReconciler(local, func() (kubernetes.Interface, error) { return fake.NewClientset(rootCA()), nil })
 	r.now = func() time.Time { return now }
 
-	status := v1alpha1.ClusterConnectionStatus{
+	status := v1beta1.ClusterConnectionStatus{
 		SelfCredentialExpiresAt: &metav1.Time{Time: stale},
 		SelfCredentialIssuedAt:  &metav1.Time{Time: now.Add(-160 * time.Hour)},
 	}

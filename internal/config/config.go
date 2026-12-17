@@ -21,7 +21,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/krisiasty/k2a-token-sync/api/v1alpha1"
+	"github.com/krisiasty/k2a-token-sync/api/v1beta1"
 )
 
 const (
@@ -199,7 +199,7 @@ func Load(logger *slog.Logger) (*Config, error) {
 // what remains here is what a schema cannot express: normalising the endpoint,
 // deriving names, parsing durations into Go types, and the length limit on the
 // object's own name, which OpenAPI cannot constrain.
-func FromSpec(name string, spec v1alpha1.ClusterConnectionSpec) (Cluster, error) {
+func FromSpec(name string, spec v1beta1.ClusterConnectionSpec) (Cluster, error) {
 	var out Cluster
 
 	if name == "" {

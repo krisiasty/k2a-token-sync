@@ -13,7 +13,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
-	"github.com/krisiasty/k2a-token-sync/api/v1alpha1"
+	"github.com/krisiasty/k2a-token-sync/api/v1beta1"
 	"github.com/krisiasty/k2a-token-sync/internal/argocd"
 	"github.com/krisiasty/k2a-token-sync/internal/config"
 )
@@ -106,7 +106,7 @@ func TestAdoptProceedsAndIsRecordedOnTheObject(t *testing.T) {
 	if err != nil {
 		t.Fatalf("renderConnection returned unexpected error: %v", err)
 	}
-	if !strings.Contains(string(raw), v1alpha1.AnnotationAdopted+": \"true\"") {
+	if !strings.Contains(string(raw), v1beta1.AnnotationAdopted+": \"true\"") {
 		t.Errorf("the manifest does not carry the adoption annotation:\n%s", raw)
 	}
 }
@@ -157,7 +157,7 @@ func TestAnOrdinaryCreateIsNotAnAdoption(t *testing.T) {
 	if err != nil {
 		t.Fatalf("renderConnection returned unexpected error: %v", err)
 	}
-	if strings.Contains(string(raw), v1alpha1.AnnotationAdopted) {
+	if strings.Contains(string(raw), v1beta1.AnnotationAdopted) {
 		t.Errorf("an ordinary create was annotated as adopted:\n%s", raw)
 	}
 }

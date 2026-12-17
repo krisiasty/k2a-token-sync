@@ -20,7 +20,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
-	"github.com/krisiasty/k2a-token-sync/api/v1alpha1"
+	"github.com/krisiasty/k2a-token-sync/api/v1beta1"
 	"github.com/krisiasty/k2a-token-sync/internal/argocd"
 	"github.com/krisiasty/k2a-token-sync/internal/config"
 	"github.com/krisiasty/k2a-token-sync/internal/downstream"
@@ -56,7 +56,7 @@ func connectionObject(name, secretName string, annotations map[string]string) *u
 		meta["annotations"] = anns
 	}
 	return &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "k2a-token-sync.io/v1alpha1",
+		"apiVersion": "k2a-token-sync.io/v1beta1",
 		"kind":       "ClusterConnection",
 		"metadata":   meta,
 		"spec":       spec,
@@ -401,7 +401,7 @@ func TestAnAdoptedConnectionWarnsButStillDeletesTheSecret(t *testing.T) {
 	t.Parallel()
 
 	object := connectionObject("standalone-1", "cluster-standalone-1",
-		map[string]string{v1alpha1.AnnotationAdopted: "true"})
+		map[string]string{v1beta1.AnnotationAdopted: "true"})
 	inv := newTestInventory(object)
 
 	cluster, usedFallback, fallbackReason, err := resolveRemovalCluster(t.Context(), inv, "standalone-1", config.RemovalClusterInput{})

@@ -21,7 +21,7 @@ import (
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/yaml"
 
-	"github.com/krisiasty/k2a-token-sync/api/v1alpha1"
+	"github.com/krisiasty/k2a-token-sync/api/v1beta1"
 	"github.com/krisiasty/k2a-token-sync/internal/argocd"
 	"github.com/krisiasty/k2a-token-sync/internal/config"
 	"github.com/krisiasty/k2a-token-sync/internal/downstream"
@@ -674,7 +674,7 @@ func verifyCredential(ctx context.Context, cluster config.Cluster, creds *kubecl
 // Secret was expected. It goes on the object rather than being remembered here
 // because the pass that notices is a different process, days later: bootstrap is
 // the only place the intent exists, and the object is the only place it survives.
-func connectionFor(cluster config.Cluster, namespace string, adopted bool) *v1alpha1.ClusterConnection {
+func connectionFor(cluster config.Cluster, namespace string, adopted bool) *v1beta1.ClusterConnection {
 	// Only when it differs from the schema's default, for the reason given on the
 	// spec below.
 	var clusterRole string
@@ -684,11 +684,11 @@ func connectionFor(cluster config.Cluster, namespace string, adopted bool) *v1al
 
 	var annotations map[string]string
 	if adopted {
-		annotations = map[string]string{v1alpha1.AnnotationAdopted: "true"}
+		annotations = map[string]string{v1beta1.AnnotationAdopted: "true"}
 	}
-	return &v1alpha1.ClusterConnection{
+	return &v1beta1.ClusterConnection{
 		TypeMeta: metav1.TypeMeta{
-			APIVersion: "k2a-token-sync.io/v1alpha1",
+			APIVersion: "k2a-token-sync.io/v1beta1",
 			Kind:       "ClusterConnection",
 		},
 		ObjectMeta: metav1.ObjectMeta{
@@ -696,7 +696,7 @@ func connectionFor(cluster config.Cluster, namespace string, adopted bool) *v1al
 			Namespace:   namespace,
 			Annotations: annotations,
 		},
-		Spec: v1alpha1.ClusterConnectionSpec{
+		Spec: v1beta1.ClusterConnectionSpec{
 			Endpoint:   cluster.Endpoint,
 			SecretName: cluster.SecretName,
 			// Scoping is emitted only when it differs from what the schema would
@@ -721,8 +721,8 @@ func renderConnection(cluster config.Cluster, namespace string, adopted bool) ([
 	conn := connectionFor(cluster, namespace, adopted)
 	raw, err := yaml.Marshal(struct {
 		metav1.TypeMeta `json:",inline"`
-		Metadata        metav1.ObjectMeta              `json:"metadata"`
-		Spec            v1alpha1.ClusterConnectionSpec `json:"spec"`
+		Metadata        metav1.ObjectMeta             `json:"metadata"`
+		Spec            v1beta1.ClusterConnectionSpec `json:"spec"`
 	}{TypeMeta: conn.TypeMeta, Metadata: conn.ObjectMeta, Spec: conn.Spec})
 	if err != nil {
 		return nil, fmt.Errorf("encoding the ClusterConnection: %w", err)

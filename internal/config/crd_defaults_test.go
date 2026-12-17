@@ -96,8 +96,9 @@ func crdSpecProperties(t *testing.T) map[string]any {
 	var crd struct {
 		Spec struct {
 			Versions []struct {
-				Name   string `json:"name"`
-				Schema struct {
+				Name    string `json:"name"`
+				Storage bool   `json:"storage"`
+				Schema  struct {
 					OpenAPIV3Schema struct {
 						Properties struct {
 							Spec struct {
@@ -112,11 +113,14 @@ func crdSpecProperties(t *testing.T) map[string]any {
 	if err := yaml.Unmarshal(raw, &crd); err != nil {
 		t.Fatalf("parsing the generated CRD: %v", err)
 	}
-	if len(crd.Spec.Versions) != 1 {
-		t.Fatalf("the CRD serves %d versions; this test assumes one", len(crd.Spec.Versions))
+	// Every served version shares one schema (api/v1alpha1 enforces that), so the
+	// storage version speaks for all of them.
+	var props map[string]any
+	for _, v := range crd.Spec.Versions {
+		if v.Storage {
+			props = v.Schema.OpenAPIV3Schema.Properties.Spec.Properties
+		}
 	}
-
-	props := crd.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties.Spec.Properties
 	if len(props) == 0 {
 		t.Fatal("the CRD's spec schema has no properties, so this test would assert nothing")
 	}

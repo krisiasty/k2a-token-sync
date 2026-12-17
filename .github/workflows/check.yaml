@@ -61,7 +61,7 @@ jobs:
           git diff --exit-code -- internal/legal/THIRD_PARTY_NOTICES
           git ls-files --error-unmatch internal/legal/THIRD_PARTY_NOTICES
 
-      # The CRD schema is generated from api/v1alpha1, so a field added to the
+      # The CRD schema is generated from api/v1alpha1 and api/v1beta1, so a field added to the
       # Go types without regenerating would be pruned by the API server rather
       # than reported. Same idea as the go mod tidy check above.
       - name: crd schema is current
@@ -416,3 +416,36 @@ jobs:
           # Deploying into ArgoCD's own namespace must not render a duplicate Role.
           helm template k2a-token-sync charts/k2a-token-sync \
             --namespace argocd --set "image.tag=${TAG}" > /dev/null
+
+  crd-migration:
+    name: crd migration
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: setup helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.2.4
+          checksum-policy: required
+
+      # kind-action checks the kind and kubectl binaries it downloads against
+      # their published SHA-256 sums. The node image is pinned by digest, taken
+      # from the kind release notes for the version below; bump the two together.
+      - name: create kind cluster
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          version: v0.33.0
+          kubectl_version: v1.37.1
+          node_image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+      # Upgrades the last published CRD chart to this tree's, migrates storage
+      # off v1alpha1 and then drops it, checking at every step that an existing
+      # ClusterConnection survives — see the script for what each step proves.
+      - name: rehearse the v1alpha1 to v1beta1 migration
+        run: ./hack/crd-migration-test.sh

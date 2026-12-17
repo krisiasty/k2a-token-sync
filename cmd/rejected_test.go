@@ -9,11 +9,11 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/krisiasty/k2a-token-sync/api/v1alpha1"
+	"github.com/krisiasty/k2a-token-sync/api/v1beta1"
 )
 
 // condition returns one condition from a written status, failing if it is absent.
-func condition(t *testing.T, status v1alpha1.ClusterConnectionStatus, conditionType string) metav1.Condition {
+func condition(t *testing.T, status v1beta1.ClusterConnectionStatus, conditionType string) metav1.Condition {
 	t.Helper()
 	cond := meta.FindStatusCondition(status.Conditions, conditionType)
 	if cond == nil {
@@ -40,12 +40,12 @@ func TestAnUnresolvableSpecIsWrittenToTheObject(t *testing.T) {
 		t.Fatal("no status was written for an object that cannot be reconciled")
 	}
 
-	ready := condition(t, written, v1alpha1.ConditionReady)
+	ready := condition(t, written, v1beta1.ConditionReady)
 	if ready.Status != metav1.ConditionFalse {
 		t.Errorf("Ready is %s, want False", ready.Status)
 	}
-	if ready.Reason != v1alpha1.ReasonInvalidSpec {
-		t.Errorf("Ready reason is %q, want %q", ready.Reason, v1alpha1.ReasonInvalidSpec)
+	if ready.Reason != v1beta1.ReasonInvalidSpec {
+		t.Errorf("Ready reason is %q, want %q", ready.Reason, v1beta1.ReasonInvalidSpec)
 	}
 	if ready.Message != inv.invalid["broken"] {
 		t.Errorf("Ready message is %q, want the reason the spec was rejected", ready.Message)
@@ -61,7 +61,7 @@ func TestAnUnresolvableSpecIsWrittenToTheObject(t *testing.T) {
 	}
 
 	// A spec this object can fix on its own must not blame a neighbour.
-	if cond := meta.FindStatusCondition(written.Conditions, v1alpha1.ConditionConflict); cond != nil {
+	if cond := meta.FindStatusCondition(written.Conditions, v1beta1.ConditionConflict); cond != nil {
 		t.Errorf("a Conflict condition was written for a spec problem: %+v", cond)
 	}
 }
@@ -76,7 +76,7 @@ func TestAContestedSecretIsWrittenAsAConflict(t *testing.T) {
 
 	inv := newFakeInventory("contested")
 	inv.invalid["contested"] = reason
-	inv.cause["contested"] = v1alpha1.ReasonSecretNameConflict
+	inv.cause["contested"] = v1beta1.ReasonSecretNameConflict
 	s := testScheduler(t, inv, newFakeReconciler())
 
 	s.tick(t.Context())
@@ -86,12 +86,12 @@ func TestAContestedSecretIsWrittenAsAConflict(t *testing.T) {
 		t.Fatal("no status was written for a contested object")
 	}
 
-	conflict := condition(t, written, v1alpha1.ConditionConflict)
+	conflict := condition(t, written, v1beta1.ConditionConflict)
 	if conflict.Status != metav1.ConditionTrue {
 		t.Errorf("Conflict is %s, want True", conflict.Status)
 	}
-	if conflict.Reason != v1alpha1.ReasonSecretNameConflict {
-		t.Errorf("Conflict reason is %q, want %q", conflict.Reason, v1alpha1.ReasonSecretNameConflict)
+	if conflict.Reason != v1beta1.ReasonSecretNameConflict {
+		t.Errorf("Conflict reason is %q, want %q", conflict.Reason, v1beta1.ReasonSecretNameConflict)
 	}
 	if conflict.Message != reason {
 		t.Errorf("Conflict message is %q, want the message naming the other claimant", conflict.Message)
@@ -99,12 +99,12 @@ func TestAContestedSecretIsWrittenAsAConflict(t *testing.T) {
 
 	// Ready has to say so too, or a cluster that is not being reconciled reads as
 	// though it were.
-	ready := condition(t, written, v1alpha1.ConditionReady)
+	ready := condition(t, written, v1beta1.ConditionReady)
 	if ready.Status != metav1.ConditionFalse {
 		t.Errorf("Ready is %s, want False", ready.Status)
 	}
-	if ready.Reason != v1alpha1.ReasonSecretNameConflict {
-		t.Errorf("Ready reason is %q, want %q", ready.Reason, v1alpha1.ReasonSecretNameConflict)
+	if ready.Reason != v1beta1.ReasonSecretNameConflict {
+		t.Errorf("Ready reason is %q, want %q", ready.Reason, v1beta1.ReasonSecretNameConflict)
 	}
 }
 
@@ -120,7 +120,7 @@ func TestADuplicatedClusterIsWrittenAsAConflict(t *testing.T) {
 
 	inv := newFakeInventory("prod-copy")
 	inv.invalid["prod-copy"] = reason
-	inv.cause["prod-copy"] = v1alpha1.ReasonEndpointConflict
+	inv.cause["prod-copy"] = v1beta1.ReasonEndpointConflict
 	s := testScheduler(t, inv, newFakeReconciler())
 
 	s.tick(t.Context())
@@ -130,20 +130,20 @@ func TestADuplicatedClusterIsWrittenAsAConflict(t *testing.T) {
 		t.Fatal("no status was written for a duplicated cluster")
 	}
 
-	conflict := condition(t, written, v1alpha1.ConditionConflict)
+	conflict := condition(t, written, v1beta1.ConditionConflict)
 	if conflict.Status != metav1.ConditionTrue {
 		t.Errorf("Conflict is %s, want True", conflict.Status)
 	}
-	if conflict.Reason != v1alpha1.ReasonEndpointConflict {
-		t.Errorf("Conflict reason is %q, want %q", conflict.Reason, v1alpha1.ReasonEndpointConflict)
+	if conflict.Reason != v1beta1.ReasonEndpointConflict {
+		t.Errorf("Conflict reason is %q, want %q", conflict.Reason, v1beta1.ReasonEndpointConflict)
 	}
 	if conflict.Message != reason {
 		t.Errorf("Conflict message is %q, want the message naming the duplicate", conflict.Message)
 	}
 
-	ready := condition(t, written, v1alpha1.ConditionReady)
-	if ready.Status != metav1.ConditionFalse || ready.Reason != v1alpha1.ReasonEndpointConflict {
-		t.Errorf("Ready is %s/%s, want False/%s", ready.Status, ready.Reason, v1alpha1.ReasonEndpointConflict)
+	ready := condition(t, written, v1beta1.ConditionReady)
+	if ready.Status != metav1.ConditionFalse || ready.Reason != v1beta1.ReasonEndpointConflict {
+		t.Errorf("Ready is %s/%s, want False/%s", ready.Status, ready.Reason, v1beta1.ReasonEndpointConflict)
 	}
 }
 
@@ -178,7 +178,7 @@ func TestFixingAConflictClearsTheConflictCondition(t *testing.T) {
 
 	inv := newFakeInventory("contested")
 	inv.invalid["contested"] = `secretName "cluster-shared" is also claimed by "other"`
-	inv.cause["contested"] = v1alpha1.ReasonSecretNameConflict
+	inv.cause["contested"] = v1beta1.ReasonSecretNameConflict
 	rec := newFakeReconciler()
 	s := testScheduler(t, inv, rec)
 
@@ -199,7 +199,7 @@ func TestFixingAConflictClearsTheConflictCondition(t *testing.T) {
 		t.Fatalf("the cluster reconciled %d times after the conflict cleared, want 1", rec.passes("contested"))
 	}
 	written := inv.written["contested"]
-	if cond := meta.FindStatusCondition(written.Conditions, v1alpha1.ConditionConflict); cond != nil {
+	if cond := meta.FindStatusCondition(written.Conditions, v1beta1.ConditionConflict); cond != nil {
 		t.Errorf("the Conflict condition survived the conflict: %+v", cond)
 	}
 }
@@ -234,8 +234,8 @@ func TestFixingASpecReplacesTheRejection(t *testing.T) {
 		t.Errorf("observedGeneration is %d, want the generation that was reconciled", written.ObservedGeneration)
 	}
 
-	ready := condition(t, written, v1alpha1.ConditionReady)
-	if ready.Status != metav1.ConditionTrue || ready.Reason == v1alpha1.ReasonInvalidSpec {
+	ready := condition(t, written, v1beta1.ConditionReady)
+	if ready.Status != metav1.ConditionTrue || ready.Reason == v1beta1.ReasonInvalidSpec {
 		t.Errorf("Ready is still %s/%s after the spec was fixed and reconciled", ready.Status, ready.Reason)
 	}
 }
@@ -273,7 +273,7 @@ type refusingInventory struct {
 func (r *refusingInventory) UpdateStatus(
 	ctx context.Context,
 	name string,
-	status v1alpha1.ClusterConnectionStatus,
+	status v1beta1.ClusterConnectionStatus,
 ) error {
 	if name == r.refuse {
 		return errors.New("ClusterConnection.k2a-token-sync.io \"" + name + "\" is invalid")
@@ -308,7 +308,7 @@ func TestAPassFinishingAfterTheVerdictDoesNotUndoIt(t *testing.T) {
 	// The other claimant appears while the pass is in flight, too late to stop it.
 	inv.mu.Lock()
 	inv.invalid["late"] = reason
-	inv.cause["late"] = v1alpha1.ReasonSecretNameConflict
+	inv.cause["late"] = v1beta1.ReasonSecretNameConflict
 	inv.mu.Unlock()
 
 	s.tick(ctx)
@@ -320,11 +320,11 @@ func TestAPassFinishingAfterTheVerdictDoesNotUndoIt(t *testing.T) {
 	s.wg.Wait()
 
 	written := inv.written["late"]
-	ready := condition(t, written, v1alpha1.ConditionReady)
-	if ready.Status != metav1.ConditionFalse || ready.Reason != v1alpha1.ReasonSecretNameConflict {
+	ready := condition(t, written, v1beta1.ConditionReady)
+	if ready.Status != metav1.ConditionFalse || ready.Reason != v1beta1.ReasonSecretNameConflict {
 		t.Errorf("the finishing pass left Ready=%s/%s over the verdict", ready.Status, ready.Reason)
 	}
-	if conflict := condition(t, written, v1alpha1.ConditionConflict); conflict.Status != metav1.ConditionTrue {
+	if conflict := condition(t, written, v1beta1.ConditionConflict); conflict.Status != metav1.ConditionTrue {
 		t.Errorf("the finishing pass cleared the Conflict condition, which it does not get to decide")
 	}
 
@@ -366,14 +366,14 @@ func TestAVerdictFormedDuringAPassesWriteStillLands(t *testing.T) {
 		// path rather than this one.
 		inv.mu.Lock()
 		inv.invalid["racing"] = reason
-		inv.cause["racing"] = v1alpha1.ReasonSecretNameConflict
+		inv.cause["racing"] = v1beta1.ReasonSecretNameConflict
 		inv.mu.Unlock()
 
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		state := s.state["racing"]
 		state.invalidReason = reason
-		state.invalidCause = v1alpha1.ReasonSecretNameConflict
+		state.invalidCause = v1beta1.ReasonSecretNameConflict
 	}
 
 	// The pool is filled first so the pass cannot start until this poll is over.
@@ -387,12 +387,12 @@ func TestAVerdictFormedDuringAPassesWriteStillLands(t *testing.T) {
 	s.wg.Wait()
 
 	written := inv.written["racing"]
-	ready := condition(t, written, v1alpha1.ConditionReady)
-	if ready.Status != metav1.ConditionFalse || ready.Reason != v1alpha1.ReasonSecretNameConflict {
+	ready := condition(t, written, v1beta1.ConditionReady)
+	if ready.Status != metav1.ConditionFalse || ready.Reason != v1beta1.ReasonSecretNameConflict {
 		t.Errorf("the object was left saying Ready=%s/%s after being blocked mid-write",
 			ready.Status, ready.Reason)
 	}
-	if conflict := condition(t, written, v1alpha1.ConditionConflict); conflict.Status != metav1.ConditionTrue {
+	if conflict := condition(t, written, v1beta1.ConditionConflict); conflict.Status != metav1.ConditionTrue {
 		t.Error("no Conflict condition after being blocked mid-write")
 	}
 
@@ -431,7 +431,7 @@ func TestAVerdictClearedDuringAPassesWriteDoesNotOutrankThePass(t *testing.T) {
 
 	inv.mu.Lock()
 	inv.invalid["recovering"] = reason
-	inv.cause["recovering"] = v1alpha1.ReasonSecretNameConflict
+	inv.cause["recovering"] = v1beta1.ReasonSecretNameConflict
 	inv.mu.Unlock()
 	s.tick(ctx)
 
@@ -455,11 +455,11 @@ func TestAVerdictClearedDuringAPassesWriteDoesNotOutrankThePass(t *testing.T) {
 	s.wg.Wait()
 
 	written := inv.written["recovering"]
-	ready := condition(t, written, v1alpha1.ConditionReady)
-	if ready.Status != metav1.ConditionTrue || ready.Reason != v1alpha1.ReasonReady {
+	ready := condition(t, written, v1beta1.ConditionReady)
+	if ready.Status != metav1.ConditionTrue || ready.Reason != v1beta1.ReasonReady {
 		t.Errorf("the cleared verdict left Ready=%s/%s over the successful pass", ready.Status, ready.Reason)
 	}
-	if conflict := meta.FindStatusCondition(written.Conditions, v1alpha1.ConditionConflict); conflict != nil {
+	if conflict := meta.FindStatusCondition(written.Conditions, v1beta1.ConditionConflict); conflict != nil {
 		t.Errorf("the cleared verdict left its Conflict condition behind: %+v", conflict)
 	}
 	if written.AppliedCredentialHash != "sha256:published-recovering" {
@@ -487,7 +487,7 @@ func TestClearingAVerdictDuringAPassQueuesAFreshPass(t *testing.T) {
 
 	inv.mu.Lock()
 	inv.invalid["retry-clear"] = reason
-	inv.cause["retry-clear"] = v1alpha1.ReasonSecretNameConflict
+	inv.cause["retry-clear"] = v1beta1.ReasonSecretNameConflict
 	inv.mu.Unlock()
 	s.tick(ctx)
 

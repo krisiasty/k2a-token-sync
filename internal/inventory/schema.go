@@ -13,7 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 
-	"github.com/krisiasty/k2a-token-sync/api/v1alpha1"
+	"github.com/krisiasty/k2a-token-sync/api/v1beta1"
 )
 
 // crdName is the ClusterConnection CRD, which is also the single object
@@ -99,8 +99,8 @@ func CheckSchema(ctx context.Context, dyn dynamic.Interface) SchemaCheck {
 	}
 
 	return SchemaCheck{
-		MissingSpecFields:   missingFrom(served["spec"], jsonFieldNames(v1alpha1.ClusterConnectionSpec{})),
-		MissingStatusFields: missingFrom(served["status"], jsonFieldNames(v1alpha1.ClusterConnectionStatus{})),
+		MissingSpecFields:   missingFrom(served["spec"], jsonFieldNames(v1beta1.ClusterConnectionSpec{})),
+		MissingStatusFields: missingFrom(served["status"], jsonFieldNames(v1beta1.ClusterConnectionStatus{})),
 	}
 }
 

@@ -25,7 +25,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
-	"github.com/krisiasty/k2a-token-sync/api/v1alpha1"
+	"github.com/krisiasty/k2a-token-sync/api/v1beta1"
 	"github.com/krisiasty/k2a-token-sync/internal/argocd"
 	"github.com/krisiasty/k2a-token-sync/internal/config"
 	"github.com/krisiasty/k2a-token-sync/internal/downstream"
@@ -100,9 +100,9 @@ func New(cfg *config.Config, local kubernetes.Interface, recorder EventRecorder,
 func (r *Reconciler) Cluster(
 	ctx context.Context,
 	cluster config.Cluster,
-	prior v1alpha1.ClusterConnectionStatus,
+	prior v1beta1.ClusterConnectionStatus,
 	generation int64,
-) (v1alpha1.ClusterConnectionStatus, error) {
+) (v1beta1.ClusterConnectionStatus, error) {
 	logger := r.logger.With("cluster", cluster.Name)
 	now := r.now()
 
@@ -111,7 +111,7 @@ func (r *Reconciler) Cluster(
 	status.Secret = r.cfg.ArgoCDNamespace + "/" + cluster.SecretName
 
 	if err := r.reconcile(ctx, cluster, &status, logger, now); err != nil {
-		setCondition(&status, v1alpha1.ConditionReady, metav1.ConditionFalse, reasonFor(err), err.Error(), generation)
+		setCondition(&status, v1beta1.ConditionReady, metav1.ConditionFalse, reasonFor(err), err.Error(), generation)
 		status.LastAction = "failed"
 		logger.Error("cluster reconciliation failed", "error", err)
 		return status, err
@@ -125,11 +125,11 @@ func (r *Reconciler) Cluster(
 	// until a failing renewal is actually running out; below that it is the honest
 	// answer to "is this connection all right".
 	if reason, message, failing := selfCredentialThreatensAccess(cluster, status, now); failing {
-		setCondition(&status, v1alpha1.ConditionReady, metav1.ConditionFalse, reason, message, generation)
+		setCondition(&status, v1beta1.ConditionReady, metav1.ConditionFalse, reason, message, generation)
 		return status, nil
 	}
 
-	setCondition(&status, v1alpha1.ConditionReady, metav1.ConditionTrue, v1alpha1.ReasonReady,
+	setCondition(&status, v1beta1.ConditionReady, metav1.ConditionTrue, v1beta1.ReasonReady,
 		"ArgoCD holds a current credential for this cluster", generation)
 	return status, nil
 }
@@ -139,10 +139,10 @@ func (r *Reconciler) Cluster(
 // serious together.
 func selfCredentialThreatensAccess(
 	cluster config.Cluster,
-	status v1alpha1.ClusterConnectionStatus,
+	status v1beta1.ClusterConnectionStatus,
 	now time.Time,
 ) (reason, message string, failing bool) {
-	if !meta.IsStatusConditionFalse(status.Conditions, v1alpha1.ConditionSelfCredentialValid) {
+	if !meta.IsStatusConditionFalse(status.Conditions, v1beta1.ConditionSelfCredentialValid) {
 		return "", "", false
 	}
 
@@ -158,7 +158,7 @@ func selfCredentialThreatensAccess(
 	}
 
 	deadline, _ := describeDeadline(expiresAt, now)
-	return v1alpha1.ReasonSelfCredentialExpiring, fmt.Sprintf(
+	return v1beta1.ReasonSelfCredentialExpiring, fmt.Sprintf(
 		"ArgoCD still holds a usable credential, but k2a-token-sync cannot renew its own and that one %s; "+
 			"see the SelfCredentialValid condition", deadline), true
 }
@@ -166,7 +166,7 @@ func selfCredentialThreatensAccess(
 func (r *Reconciler) reconcile(
 	ctx context.Context,
 	cluster config.Cluster,
-	status *v1alpha1.ClusterConnectionStatus,
+	status *v1beta1.ClusterConnectionStatus,
 	logger *slog.Logger,
 	now time.Time,
 ) error {
@@ -220,7 +220,7 @@ func (r *Reconciler) reconcile(
 		// The rarest thing recorded here and the hardest to reconstruct afterwards:
 		// the published Secret goes on looking healthy either way, so without this
 		// the only trace is a log line from whichever pass happened to catch it.
-		r.events.Warning(ctx, cluster.Name, v1alpha1.ReasonIdentityRestored,
+		r.events.Warning(ctx, cluster.Name, v1beta1.ReasonIdentityRestored,
 			identityRestoredMessage(cluster, repairs))
 	}
 
@@ -375,7 +375,7 @@ func (r *Reconciler) reconcile(
 	)
 	// Worded like lastAction, and carrying the same reason, so that the object and
 	// its history do not describe one reissue in two different ways.
-	r.events.Normal(ctx, cluster.Name, v1alpha1.ReasonCredentialReissued,
+	r.events.Normal(ctx, cluster.Name, v1beta1.ReasonCredentialReissued,
 		fmt.Sprintf("reissued ArgoCD's credential: %s; the new one expires %s",
 			reason, token.ExpiresAt.UTC().Format(time.RFC3339)))
 	return nil
@@ -399,12 +399,12 @@ func (r *Reconciler) reconcile(
 func (r *Reconciler) reportSecretOwnership(
 	ctx context.Context,
 	cluster config.Cluster,
-	status *v1alpha1.ClusterConnectionStatus,
+	status *v1beta1.ClusterConnectionStatus,
 	foreign []string,
 	logger *slog.Logger,
 ) {
 	if len(foreign) == 0 {
-		setCondition(status, v1alpha1.ConditionSecretExclusivelyOwned, metav1.ConditionTrue, v1alpha1.ReasonReady,
+		setCondition(status, v1beta1.ConditionSecretExclusivelyOwned, metav1.ConditionTrue, v1beta1.ReasonReady,
 			"k2a-token-sync is the only manager of this cluster Secret", status.ObservedGeneration)
 		return
 	}
@@ -418,22 +418,22 @@ func (r *Reconciler) reportSecretOwnership(
 	// identically to an accident, on every pass forever, is how a warning becomes
 	// something people scroll past.
 	if cluster.AdoptedRegistration {
-		setCondition(status, v1alpha1.ConditionSecretExclusivelyOwned, metav1.ConditionTrue,
-			v1alpha1.ReasonAdoptedRegistration,
+		setCondition(status, v1beta1.ConditionSecretExclusivelyOwned, metav1.ConditionTrue,
+			v1beta1.ReasonAdoptedRegistration,
 			fmt.Sprintf("%s was adopted rather than created; %s also holds fields on it", secret, managers),
 			status.ObservedGeneration)
 		return
 	}
 
-	was := meta.FindStatusCondition(status.Conditions, v1alpha1.ConditionSecretExclusivelyOwned)
-	firstNotice := was == nil || was.Reason != v1alpha1.ReasonForeignFieldManager
+	was := meta.FindStatusCondition(status.Conditions, v1beta1.ConditionSecretExclusivelyOwned)
+	firstNotice := was == nil || was.Reason != v1beta1.ReasonForeignFieldManager
 
 	message := fmt.Sprintf("%s is also managed by %s, and this connection does not record an adoption; "+
 		"either it was taken over from 'argocd cluster add' without %s, or this cluster's name collided with "+
 		"an existing registration — in which case ArgoCD is now pointed at the wrong cluster",
-		secret, managers, v1alpha1.AnnotationAdopted)
-	setCondition(status, v1alpha1.ConditionSecretExclusivelyOwned, metav1.ConditionFalse,
-		v1alpha1.ReasonForeignFieldManager, message, status.ObservedGeneration)
+		secret, managers, v1beta1.AnnotationAdopted)
+	setCondition(status, v1beta1.ConditionSecretExclusivelyOwned, metav1.ConditionFalse,
+		v1beta1.ReasonForeignFieldManager, message, status.ObservedGeneration)
 
 	if !firstNotice {
 		return
@@ -442,10 +442,10 @@ func (r *Reconciler) reportSecretOwnership(
 		"secret", secret,
 		"managers", managers,
 		"hint", "if the takeover was intended, annotate the ClusterConnection with "+
-			v1alpha1.AnnotationAdopted+"=true; if it was not, the previous registration has been overwritten "+
+			v1beta1.AnnotationAdopted+"=true; if it was not, the previous registration has been overwritten "+
 			"and must be restored with 'argocd cluster add'",
 	)
-	r.events.Warning(ctx, cluster.Name, v1alpha1.ReasonForeignFieldManager, message)
+	r.events.Warning(ctx, cluster.Name, v1beta1.ReasonForeignFieldManager, message)
 }
 
 // identityRestoredMessage says which half of ArgoCD's downstream identity was put
@@ -473,7 +473,7 @@ func identityRestoredMessage(cluster config.Cluster, repairs downstream.Repairs)
 }
 
 // fingerprintFrom reads back what a previous pass recorded.
-func fingerprintFrom(status v1alpha1.ClusterConnectionStatus) argocd.Fingerprint {
+func fingerprintFrom(status v1beta1.ClusterConnectionStatus) argocd.Fingerprint {
 	f := argocd.Fingerprint{
 		Server:         status.AppliedServer,
 		DisplayName:    status.AppliedDisplayName,
@@ -490,7 +490,7 @@ func fingerprintFrom(status v1alpha1.ClusterConnectionStatus) argocd.Fingerprint
 	return f
 }
 
-func recordFingerprint(status *v1alpha1.ClusterConnectionStatus, f argocd.Fingerprint) {
+func recordFingerprint(status *v1beta1.ClusterConnectionStatus, f argocd.Fingerprint) {
 	status.AppliedServer = f.Server
 	status.AppliedDisplayName = f.DisplayName
 	status.AppliedProject = f.Project
@@ -501,7 +501,7 @@ func recordFingerprint(status *v1alpha1.ClusterConnectionStatus, f argocd.Finger
 }
 
 func setCondition(
-	status *v1alpha1.ClusterConnectionStatus,
+	status *v1beta1.ClusterConnectionStatus,
 	condType string,
 	state metav1.ConditionStatus,
 	reason, message string,
@@ -534,32 +534,32 @@ func reasonFor(err error) string {
 	var urlErr *url.Error
 	switch {
 	case errors.Is(err, errNoCredential):
-		return v1alpha1.ReasonAwaitingCredential
+		return v1beta1.ReasonAwaitingCredential
 	case errors.Is(err, errCredentialExpired):
-		return v1alpha1.ReasonCredentialExpired
+		return v1beta1.ReasonCredentialExpired
 	case errors.Is(err, errCertificateInvalid):
-		return v1alpha1.ReasonCertificateInvalid
+		return v1beta1.ReasonCertificateInvalid
 	case errors.Is(err, errCredentialRejected):
-		return v1alpha1.ReasonCredentialRejected
+		return v1beta1.ReasonCredentialRejected
 	case errors.Is(err, errCredentialReplaced):
-		return v1alpha1.ReasonCredentialReplaced
+		return v1beta1.ReasonCredentialReplaced
 	case errors.Is(err, downstream.ErrRoleRefImmutable):
 		// Not a failure of the cluster: the connection asks for a role its
 		// binding does not reference, which only bootstrap can change.
-		return v1alpha1.ReasonRoleRefImmutable
+		return v1beta1.ReasonRoleRefImmutable
 	case apierrors.IsForbidden(err):
 		// The API server answered and refused. Worth its own reason rather than
 		// the neutral default: a permission failure has a specific remedy, and
 		// this is the reason a downstream RBAC refusal now reports.
-		return v1alpha1.ReasonPermissionDenied
+		return v1beta1.ReasonPermissionDenied
 	case errors.As(err, &urlErr):
 		// A transport-level failure — client-go wraps dial timeouts, refused
 		// connections and DNS failures in *url.Error. This is the one shape of
 		// error that genuinely establishes the endpoint could not be reached, so
 		// it is the only thing that now claims so.
-		return v1alpha1.ReasonEndpointUnreachable
+		return v1beta1.ReasonEndpointUnreachable
 	default:
-		return v1alpha1.ReasonReconcileFailed
+		return v1beta1.ReasonReconcileFailed
 	}
 }
 
@@ -613,7 +613,7 @@ func (r *Reconciler) probe(
 	ctx context.Context,
 	cluster config.Cluster,
 	ca []byte,
-	status *v1alpha1.ClusterConnectionStatus,
+	status *v1beta1.ClusterConnectionStatus,
 	logger *slog.Logger,
 ) error {
 	cert, err := downstream.ProbeServingCert(ctx, cluster.Endpoint, ca)
@@ -628,24 +628,24 @@ func (r *Reconciler) probe(
 		// Fail loudly: publishing this credential would produce a cluster
 		// registration ArgoCD can never connect to, which is far harder to
 		// diagnose from the ArgoCD side than an explicit error here.
-		setCondition(status, v1alpha1.ConditionServingCertificateValid, metav1.ConditionFalse,
-			v1alpha1.ReasonCertificateInvalid, cert.HostnameError.Error(), status.ObservedGeneration)
+		setCondition(status, v1beta1.ConditionServingCertificateValid, metav1.ConditionFalse,
+			v1beta1.ReasonCertificateInvalid, cert.HostnameError.Error(), status.ObservedGeneration)
 		return fmt.Errorf("%w: %w", errCertificateInvalid, cert.HostnameError)
 	}
 
 	if !cert.TrustedByCA {
 		message := fmt.Sprintf("the certificate presented at %s does not verify against the cluster CA "+
 			"published as ArgoCD's caData; ArgoCD would reject this endpoint", cluster.Endpoint)
-		setCondition(status, v1alpha1.ConditionServingCertificateValid, metav1.ConditionFalse,
-			v1alpha1.ReasonCertificateInvalid, message, status.ObservedGeneration)
+		setCondition(status, v1beta1.ConditionServingCertificateValid, metav1.ConditionFalse,
+			v1beta1.ReasonCertificateInvalid, message, status.ObservedGeneration)
 		return fmt.Errorf("%w: %s", errCertificateInvalid, message)
 	}
 
 	if remaining := cert.NotAfter.Sub(r.now()); remaining < cluster.ExpiryWarnThreshold {
 		message := fmt.Sprintf("expires in %d days; rotate or reissue the API server's serving certificate, "+
 			"which depends on your distribution", cert.DaysRemaining())
-		setCondition(status, v1alpha1.ConditionServingCertificateValid, metav1.ConditionFalse,
-			v1alpha1.ReasonCertificateInvalid, message, status.ObservedGeneration)
+		setCondition(status, v1beta1.ConditionServingCertificateValid, metav1.ConditionFalse,
+			v1beta1.ReasonCertificateInvalid, message, status.ObservedGeneration)
 		logger.Warn("API server certificate is nearing expiry",
 			"expires_at", cert.NotAfter.UTC().Format(time.RFC3339),
 			"days_remaining", cert.DaysRemaining(),
@@ -657,8 +657,8 @@ func (r *Reconciler) probe(
 		return nil
 	}
 
-	setCondition(status, v1alpha1.ConditionServingCertificateValid, metav1.ConditionTrue,
-		v1alpha1.ReasonReady, "trusted, covers the endpoint, and not near expiry", status.ObservedGeneration)
+	setCondition(status, v1beta1.ConditionServingCertificateValid, metav1.ConditionTrue,
+		v1beta1.ReasonReady, "trusted, covers the endpoint, and not near expiry", status.ObservedGeneration)
 	return nil
 }
 
@@ -812,7 +812,7 @@ func (r *Reconciler) maintainSelfCredential(
 	ctx context.Context,
 	cluster config.Cluster,
 	access *clusterAccess,
-	status *v1alpha1.ClusterConnectionStatus,
+	status *v1beta1.ClusterConnectionStatus,
 	logger *slog.Logger,
 	now time.Time,
 ) {
@@ -828,19 +828,19 @@ func (r *Reconciler) maintainSelfCredential(
 	wasFailing, wasReason := failingRenewal(*status)
 
 	if !selfCredentialDue(cluster, issuedAt, access.expiresAt, now) {
-		setCondition(status, v1alpha1.ConditionSelfCredentialValid, metav1.ConditionTrue, v1alpha1.ReasonReady,
+		setCondition(status, v1beta1.ConditionSelfCredentialValid, metav1.ConditionTrue, v1beta1.ReasonReady,
 			"current, and not yet due for renewal", status.ObservedGeneration)
 		return
 	}
 
 	reason, err := r.renewSelfCredential(ctx, cluster, access, status, logger, now)
 	if err == nil {
-		setCondition(status, v1alpha1.ConditionSelfCredentialValid, metav1.ConditionTrue, v1alpha1.ReasonReady,
+		setCondition(status, v1beta1.ConditionSelfCredentialValid, metav1.ConditionTrue, v1beta1.ReasonReady,
 			"renewed", status.ObservedGeneration)
 		// Recorded only as the other half of a failure that was recorded. An ordinary
 		// daily renewal is not news, and there is one per cluster per day.
 		if wasFailing {
-			r.events.Normal(ctx, cluster.Name, v1alpha1.ReasonRenewalRecovered,
+			r.events.Normal(ctx, cluster.Name, v1beta1.ReasonRenewalRecovered,
 				fmt.Sprintf("renewed k2a-token-sync's own credential for this cluster, which had been failing to "+
 					"renew (%s); the replacement %s", wasReason, renewedDeadline(*status)))
 		}
@@ -848,7 +848,7 @@ func (r *Reconciler) maintainSelfCredential(
 	}
 
 	deadline, remaining := describeDeadline(access.expiresAt, now)
-	setCondition(status, v1alpha1.ConditionSelfCredentialValid, metav1.ConditionFalse, reason,
+	setCondition(status, v1beta1.ConditionSelfCredentialValid, metav1.ConditionFalse, reason,
 		fmt.Sprintf("%v; the credential in use %s, after which this cluster has to be bootstrapped again",
 			err, deadline), status.ObservedGeneration)
 
@@ -880,8 +880,8 @@ func (r *Reconciler) maintainSelfCredential(
 // survives a restart: a renewal that has been failing since before this process
 // started is not a transition, and recording it as one on every restart would put
 // a fresh Event in the history each time the pod was rescheduled.
-func failingRenewal(status v1alpha1.ClusterConnectionStatus) (failing bool, reason string) {
-	cond := meta.FindStatusCondition(status.Conditions, v1alpha1.ConditionSelfCredentialValid)
+func failingRenewal(status v1beta1.ClusterConnectionStatus) (failing bool, reason string) {
+	cond := meta.FindStatusCondition(status.Conditions, v1beta1.ConditionSelfCredentialValid)
 	if cond == nil || cond.Status != metav1.ConditionFalse {
 		return false, ""
 	}
@@ -895,7 +895,7 @@ func failingRenewal(status v1alpha1.ClusterConnectionStatus) (failing bool, reas
 // recorded rather than the one the old credential carried, and because a renewal
 // that succeeded always wrote one — so the nil is a defence against a future
 // caller, not a case that happens.
-func renewedDeadline(status v1alpha1.ClusterConnectionStatus) string {
+func renewedDeadline(status v1beta1.ClusterConnectionStatus) string {
 	if status.SelfCredentialExpiresAt == nil {
 		return "has no recorded expiry"
 	}
@@ -984,7 +984,7 @@ func (r *Reconciler) renewSelfCredential(
 	ctx context.Context,
 	cluster config.Cluster,
 	access *clusterAccess,
-	status *v1alpha1.ClusterConnectionStatus,
+	status *v1beta1.ClusterConnectionStatus,
 	logger *slog.Logger,
 	now time.Time,
 ) (string, error) {
@@ -992,7 +992,7 @@ func (r *Reconciler) renewSelfCredential(
 
 	token, err := downstream.MintToken(ctx, access.client, namespace, cluster.SelfServiceAccountName, cluster.SelfTokenTTL)
 	if err != nil {
-		return v1alpha1.ReasonRenewalMintFailed, fmt.Errorf("minting a replacement credential: %w", err)
+		return v1beta1.ReasonRenewalMintFailed, fmt.Errorf("minting a replacement credential: %w", err)
 	}
 
 	granted := token.ExpiresAt.Sub(now)
@@ -1005,10 +1005,10 @@ func (r *Reconciler) renewSelfCredential(
 
 	probe, err := r.clientForToken(cluster.ServerURL(), token.Value, access.ca)
 	if err != nil {
-		return v1alpha1.ReasonRenewalUnverified, fmt.Errorf("building a client for the replacement credential: %w", err)
+		return v1beta1.ReasonRenewalUnverified, fmt.Errorf("building a client for the replacement credential: %w", err)
 	}
 	if _, err := downstream.ClusterCA(ctx, probe, namespace); err != nil {
-		return v1alpha1.ReasonRenewalUnverified, fmt.Errorf("the replacement credential does not work: %w", err)
+		return v1beta1.ReasonRenewalUnverified, fmt.Errorf("the replacement credential does not work: %w", err)
 	}
 
 	if err := k8s.WriteCredentials(ctx, r.local, r.cfg.Namespace, cluster.CredentialsSecretName(),
@@ -1017,7 +1017,7 @@ func (r *Reconciler) renewSelfCredential(
 			"app.kubernetes.io/managed-by": "k2a-token-sync",
 			"k2a-token-sync.io/cluster":    cluster.Name,
 		}); err != nil {
-		return v1alpha1.ReasonRenewalNotStored, fmt.Errorf("storing the replacement credential: %w", err)
+		return v1beta1.ReasonRenewalNotStored, fmt.Errorf("storing the replacement credential: %w", err)
 	}
 
 	// Both, and only once the credential is stored. Recording an issue time for a

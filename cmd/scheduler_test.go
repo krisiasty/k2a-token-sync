@@ -11,7 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/krisiasty/k2a-token-sync/api/v1alpha1"
+	"github.com/krisiasty/k2a-token-sync/api/v1beta1"
 	"github.com/krisiasty/k2a-token-sync/internal/config"
 	"github.com/krisiasty/k2a-token-sync/internal/inventory"
 )
@@ -67,7 +67,7 @@ func TestNextInterval(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			var status v1alpha1.ClusterConnectionStatus
+			var status v1beta1.ClusterConnectionStatus
 			if !tc.noExpiry {
 				status.TokenExpiresAt = &metav1.Time{Time: now.Add(tc.expiresIn)}
 			}
@@ -95,7 +95,7 @@ func TestPassesAreScheduledFromWhenTheyStarted(t *testing.T) {
 
 	startedAt := time.Date(2026, 7, 30, 12, 0, 0, 0, time.UTC)
 
-	var status v1alpha1.ClusterConnectionStatus
+	var status v1beta1.ClusterConnectionStatus
 	status.TokenExpiresAt = &metav1.Time{Time: startedAt.Add(720 * time.Hour)}
 
 	got := dueAfterPass(startedAt, status)
@@ -267,18 +267,18 @@ func TestAStaleSchemaIsReportedOnEveryConnection(t *testing.T) {
 		MissingSpecFields: []string{"clusterRole", "namespaces"},
 	})
 
-	var status v1alpha1.ClusterConnectionStatus
+	var status v1beta1.ClusterConnectionStatus
 	s.setSchemaCondition(&status)
 
-	cond := meta.FindStatusCondition(status.Conditions, v1alpha1.ConditionSchemaCurrent)
+	cond := meta.FindStatusCondition(status.Conditions, v1beta1.ConditionSchemaCurrent)
 	if cond == nil {
 		t.Fatal("no SchemaCurrent condition was written")
 	}
 	if cond.Status != metav1.ConditionFalse {
 		t.Errorf("Status = %v, want False", cond.Status)
 	}
-	if cond.Reason != v1alpha1.ReasonSchemaOutdated {
-		t.Errorf("Reason = %q, want %q", cond.Reason, v1alpha1.ReasonSchemaOutdated)
+	if cond.Reason != v1beta1.ReasonSchemaOutdated {
+		t.Errorf("Reason = %q, want %q", cond.Reason, v1beta1.ReasonSchemaOutdated)
 	}
 	// Naming the fields is the whole value: "something is stale" sends the
 	// reader looking, "these are discarded" tells them what to fix.
@@ -298,18 +298,18 @@ func TestAnUnreadableSchemaIsUnknownRatherThanFalse(t *testing.T) {
 	s := &scheduler{health: newHealthState()}
 	s.health.recordSchema(inventory.SchemaCheck{Unverifiable: errors.New("forbidden")})
 
-	var status v1alpha1.ClusterConnectionStatus
+	var status v1beta1.ClusterConnectionStatus
 	s.setSchemaCondition(&status)
 
-	cond := meta.FindStatusCondition(status.Conditions, v1alpha1.ConditionSchemaCurrent)
+	cond := meta.FindStatusCondition(status.Conditions, v1beta1.ConditionSchemaCurrent)
 	if cond == nil {
 		t.Fatal("no SchemaCurrent condition was written")
 	}
 	if cond.Status != metav1.ConditionUnknown {
 		t.Errorf("Status = %v, want Unknown for a schema that could not be read", cond.Status)
 	}
-	if cond.Reason != v1alpha1.ReasonSchemaUnverified {
-		t.Errorf("Reason = %q, want %q", cond.Reason, v1alpha1.ReasonSchemaUnverified)
+	if cond.Reason != v1beta1.ReasonSchemaUnverified {
+		t.Errorf("Reason = %q, want %q", cond.Reason, v1beta1.ReasonSchemaUnverified)
 	}
 }
 
@@ -321,10 +321,10 @@ func TestNoConditionIsWrittenBeforeTheFirstCheck(t *testing.T) {
 
 	s := &scheduler{health: newHealthState()}
 
-	var status v1alpha1.ClusterConnectionStatus
+	var status v1beta1.ClusterConnectionStatus
 	s.setSchemaCondition(&status)
 
-	if cond := meta.FindStatusCondition(status.Conditions, v1alpha1.ConditionSchemaCurrent); cond != nil {
+	if cond := meta.FindStatusCondition(status.Conditions, v1beta1.ConditionSchemaCurrent); cond != nil {
 		t.Errorf("a condition was written before any check ran: %+v", cond)
 	}
 }
@@ -388,16 +388,16 @@ func TestAChangedSchemaVerdictIsPushedOntoTheObjects(t *testing.T) {
 
 	// First verdict: stale. Both objects should be told.
 	s.checkSchema(t.Context())
-	assertSchemaCondition(t, inv, "one", metav1.ConditionFalse, v1alpha1.ReasonSchemaOutdated)
-	assertSchemaCondition(t, inv, "two", metav1.ConditionFalse, v1alpha1.ReasonSchemaOutdated)
+	assertSchemaCondition(t, inv, "one", metav1.ConditionFalse, v1beta1.ReasonSchemaOutdated)
+	assertSchemaCondition(t, inv, "two", metav1.ConditionFalse, v1beta1.ReasonSchemaOutdated)
 
 	// The schema is fixed. Nothing else about either cluster has changed, so
 	// without an explicit push the objects would keep claiming it is broken.
 	stale = false
 	now = now.Add(schemaCheckInterval + time.Second)
 	s.checkSchema(t.Context())
-	assertSchemaCondition(t, inv, "one", metav1.ConditionTrue, v1alpha1.ReasonReady)
-	assertSchemaCondition(t, inv, "two", metav1.ConditionTrue, v1alpha1.ReasonReady)
+	assertSchemaCondition(t, inv, "one", metav1.ConditionTrue, v1beta1.ReasonReady)
+	assertSchemaCondition(t, inv, "two", metav1.ConditionTrue, v1beta1.ReasonReady)
 }
 
 // A cluster mid-pass writes its own status when it finishes, and picks the
@@ -435,7 +435,7 @@ func assertSchemaCondition(t *testing.T, inv *fakeInventory, name string, want m
 		t.Fatalf("no status was written for %q, so the verdict never reached the object", name)
 	}
 
-	cond := meta.FindStatusCondition(status.Conditions, v1alpha1.ConditionSchemaCurrent)
+	cond := meta.FindStatusCondition(status.Conditions, v1beta1.ConditionSchemaCurrent)
 	if cond == nil {
 		t.Fatalf("%q carries no SchemaCurrent condition", name)
 	}

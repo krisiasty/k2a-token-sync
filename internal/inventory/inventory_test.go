@@ -11,7 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 
-	"github.com/krisiasty/k2a-token-sync/api/v1alpha1"
+	"github.com/krisiasty/k2a-token-sync/api/v1beta1"
 	"github.com/krisiasty/k2a-token-sync/internal/config"
 )
 
@@ -26,7 +26,7 @@ func connection(name, endpoint, secretName string) *unstructured.Unstructured {
 		spec["secretName"] = secretName
 	}
 	return &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "k2a-token-sync.io/v1alpha1",
+		"apiVersion": "k2a-token-sync.io/v1beta1",
 		"kind":       "ClusterConnection",
 		"metadata": map[string]any{
 			"name":       name,
@@ -177,9 +177,9 @@ func TestBothClaimantsAreBlockedWhenTwoConnectionsNameOneCluster(t *testing.T) {
 		if got[name].InvalidReason == "" {
 			t.Errorf("%s was left free to reconcile a cluster another connection also claims", name)
 		}
-		if got[name].InvalidCause != v1alpha1.ReasonEndpointConflict {
+		if got[name].InvalidCause != v1beta1.ReasonEndpointConflict {
 			t.Errorf("%s was blocked with cause %q, want %q",
-				name, got[name].InvalidCause, v1alpha1.ReasonEndpointConflict)
+				name, got[name].InvalidCause, v1beta1.ReasonEndpointConflict)
 		}
 	}
 
@@ -216,7 +216,7 @@ func TestEndpointsThatDifferOnlyInSpellingAreOneCluster(t *testing.T) {
 	}
 
 	for _, entry := range entries {
-		if entry.InvalidCause != v1alpha1.ReasonEndpointConflict {
+		if entry.InvalidCause != v1beta1.ReasonEndpointConflict {
 			t.Errorf("%s (endpoint %q) was not recognised as the same cluster as the others",
 				entry.Cluster.Name, entry.Cluster.Endpoint)
 		}
@@ -240,9 +240,9 @@ func TestADuplicateIsReportedAsTheDuplicateItIs(t *testing.T) {
 	}
 
 	for _, entry := range entries {
-		if entry.InvalidCause != v1alpha1.ReasonEndpointConflict {
+		if entry.InvalidCause != v1beta1.ReasonEndpointConflict {
 			t.Errorf("%s was reported as %q, want %q — the Secret collision is a symptom of the duplicate",
-				entry.Cluster.Name, entry.InvalidCause, v1alpha1.ReasonEndpointConflict)
+				entry.Cluster.Name, entry.InvalidCause, v1beta1.ReasonEndpointConflict)
 		}
 	}
 }
@@ -457,7 +457,7 @@ func TestUpdateStatusWritesToTheSubresource(t *testing.T) {
 
 	client := newTestClient(connection("only", "only.example.com:6443", ""))
 
-	err := client.UpdateStatus(t.Context(), "only", v1alpha1.ClusterConnectionStatus{
+	err := client.UpdateStatus(t.Context(), "only", v1beta1.ClusterConnectionStatus{
 		ObservedGeneration: 1,
 		LastAction:         "up-to-date",
 	})
@@ -509,8 +509,8 @@ func TestAMalformedObjectKeepsItsGenerationAndPublishedState(t *testing.T) {
 	if entry.InvalidReason == "" {
 		t.Error("a malformed object was accepted")
 	}
-	if entry.InvalidCause != v1alpha1.ReasonInvalidSpec {
-		t.Errorf("InvalidCause is %q, want %q", entry.InvalidCause, v1alpha1.ReasonInvalidSpec)
+	if entry.InvalidCause != v1beta1.ReasonInvalidSpec {
+		t.Errorf("InvalidCause is %q, want %q", entry.InvalidCause, v1beta1.ReasonInvalidSpec)
 	}
 	if entry.Generation != 7 {
 		t.Errorf("Generation is %d, want 7 — the generation being rejected", entry.Generation)
@@ -539,9 +539,9 @@ func TestTheInventorySaysWhichKindOfProblemItFound(t *testing.T) {
 	}
 
 	want := map[string]string{
-		"alpha":  v1alpha1.ReasonSecretNameConflict,
-		"omega":  v1alpha1.ReasonSecretNameConflict,
-		"broken": v1alpha1.ReasonInvalidSpec,
+		"alpha":  v1beta1.ReasonSecretNameConflict,
+		"omega":  v1beta1.ReasonSecretNameConflict,
+		"broken": v1beta1.ReasonInvalidSpec,
 		"fine":   "",
 	}
 	for _, entry := range entries {
@@ -577,8 +577,8 @@ func TestReferenceCarriesWhatKubectlSelectsOn(t *testing.T) {
 	if ref.Kind != "ClusterConnection" {
 		t.Errorf("kind = %q, want %q", ref.Kind, "ClusterConnection")
 	}
-	if ref.APIVersion != "k2a-token-sync.io/v1alpha1" {
-		t.Errorf("apiVersion = %q, want %q", ref.APIVersion, "k2a-token-sync.io/v1alpha1")
+	if ref.APIVersion != "k2a-token-sync.io/v1beta1" {
+		t.Errorf("apiVersion = %q, want %q", ref.APIVersion, "k2a-token-sync.io/v1beta1")
 	}
 	if ref.Namespace != testNamespace || ref.Name != "standalone-1" {
 		t.Errorf("reference names %s/%s, want %s/standalone-1", ref.Namespace, ref.Name, testNamespace)
@@ -623,7 +623,7 @@ func TestAdoptionIsReadFromTheObjectsAnnotation(t *testing.T) {
 
 			object := connection("standalone-1", "10.1.0.10", "cluster-standalone-1")
 			if tc.set {
-				object.SetAnnotations(map[string]string{v1alpha1.AnnotationAdopted: tc.value})
+				object.SetAnnotations(map[string]string{v1beta1.AnnotationAdopted: tc.value})
 			}
 
 			entry := decode(object)
@@ -645,7 +645,7 @@ func TestGetResolvesTheSameFieldsAsListDoes(t *testing.T) {
 	t.Parallel()
 
 	object := connection("my-cluster", "10.1.0.10", "cluster-my-cluster")
-	object.SetAnnotations(map[string]string{v1alpha1.AnnotationAdopted: "true"})
+	object.SetAnnotations(map[string]string{v1beta1.AnnotationAdopted: "true"})
 	object.SetGeneration(2)
 
 	client := newTestClient(object)

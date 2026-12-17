@@ -362,6 +362,50 @@ A permission that never arrives is not fatal — nothing in this tool treats its
 is quiet. A missing `events` grant costs one warning per attempted write and an Events section that stays empty, which
 reads as a feature that does not work rather than as RBAC that was not applied.
 
+#### Moving from v1alpha1 to v1beta1
+
+k2a-token-sync v0.19.0 and CRD chart 0.2.0 promote ClusterConnection to `k2a-token-sync.io/v1beta1`. The schema is
+unchanged; only the `apiVersion` is new. [What v1beta1 promises](#what-v1beta1-promises) says what that means.
+
+**Nothing has to happen at the upgrade itself.** Upgrade the CRD chart first, as always. From then on both versions are
+served from the same objects: `v1beta1` is the version they are stored at, and `v1alpha1` is a deprecated alias that
+still reads and writes them, with a warning. Manifests in git that say `v1alpha1` keep applying unchanged.
+
+The binary speaks only `v1beta1`, which is the one ordering this release makes hard rather than advisable. Upgraded
+before the CRD, it logs that the ClusterConnection CRD is not installed or predates `v1beta1`, and never becomes ready —
+so `helm upgrade --wait` fails instead of reporting success.
+
+**Before `v1alpha1` is removed** — no earlier than v1.0.0, and not before March 2027 — do three things, in this order:
+
+```bash
+# 1. In your manifests, change apiVersion to k2a-token-sync.io/v1beta1. Nothing else changes.
+
+# 2. Rewrite every object, so that it is stored at v1beta1.
+kubectl get clusterconnections.k2a-token-sync.io --all-namespaces -o json | kubectl replace -f -
+
+# 3. Tell the API server that nothing is stored at v1alpha1 any more.
+kubectl patch crd clusterconnections.k2a-token-sync.io --subresource=status --type=merge \
+  -p '{"status":{"storedVersions":["v1beta1"]}}'
+```
+
+Upgrading the CRD alone does not rewrite anything: an object stays stored at `v1alpha1` until something writes it, and
+the CRD's `status.storedVersions` goes on listing `v1alpha1` for exactly that reason. Step 2 is the write, and step 3
+records that it has happened. Step 2 is safe to repeat; if it reports a conflict because k2a-token-sync updated a status
+in between, run it again. Do not run step 3 first: it would let the next release drop a version objects are still
+stored at.
+
+Skipping all of this is not dangerous, only blocking. The release that removes `v1alpha1` cannot be applied while
+`storedVersions` still lists it — the API server refuses the CRD upgrade, and nothing is lost. Run steps 2 and 3 and
+upgrade again.
+
+**The CRD chart cannot be rolled back below 0.2.0**, for the same reason: once `v1beta1` is the storage version, a CRD
+that does not serve it is refused. The application can be rolled back as usual, because an older binary reads
+`v1alpha1`, which is still served.
+
+The whole path is rehearsed in CI on a kind cluster: [`hack/crd-migration-test.sh`](hack/crd-migration-test.sh)
+upgrades from the last published CRD chart, runs the steps above, reads etcd to see the stored version change, then
+drops `v1alpha1`, and checks after each step that an existing ClusterConnection, status included, is untouched.
+
 #### Migrating an install made before the split
 
 Releases up to v0.14.0 shipped the CRD inside the application chart's `crds/` directory, where Helm installs it
@@ -597,7 +641,7 @@ One object per cluster, in k2a-token-sync's namespace. The minimal form is a nam
 default from the CRD schema, so `kubectl explain clusterconnection.spec` is the authoritative field reference.
 
 ```yaml
-apiVersion: k2a-token-sync.io/v1alpha1
+apiVersion: k2a-token-sync.io/v1beta1
 kind: ClusterConnection
 metadata:
   name: standalone-1
@@ -608,6 +652,24 @@ spec:
 
 [`examples/cluster-connection.yaml`](examples/cluster-connection.yaml) spells out every field, and the test suite parses
 it so it cannot drift from the API.
+
+#### What v1beta1 promises
+
+`v1beta1` is the version to write manifests against and keep in git. Within it:
+
+- **No spec field is removed, renamed or given a new meaning.** A manifest that applies today applies, and means the
+  same thing, for as long as `v1beta1` is served.
+- **Defaults do not change.** The API server fills in a default whenever it reads an object that omits the field, not
+  only when the object is created, so a changed default would quietly change every connection that relied on it.
+- **New fields may be added, always optional.** That is why the CRD chart is upgraded before the application: an older
+  schema discards fields it does not know. k2a-token-sync reports it if that happens; see [Upgrading](#upgrading).
+- **Status may gain fields, condition types and reasons.** Existing condition types keep their meaning. Anything that
+  reads status should ignore what it does not recognise.
+
+A change that breaks any of these gets a new version, served alongside `v1beta1` for at least one minor release and
+three months before `v1beta1` is removed, with migration steps like the ones for `v1alpha1`. `v1beta1` is not `v1`: the
+promise is about how change is made, not that none will be. `v1alpha1` is deprecated and carries no promise; see
+[Moving from v1alpha1 to v1beta1](#moving-from-v1alpha1-to-v1beta1).
 
 Three things a schema cannot check are checked by k2a-token-sync and reported on the object: a name long enough to make
 the Secret names derived from it invalid, two connections claiming one `secretName`, and two connections naming one

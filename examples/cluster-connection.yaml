@@ -8,7 +8,7 @@
 # minimal object is a name plus an endpoint. They are spelled out here to document
 # them, and internal/config parses this file in a test so the example cannot drift
 # from the loader.
-apiVersion: k2a-token-sync.io/v1alpha1
+apiVersion: k2a-token-sync.io/v1beta1
 kind: ClusterConnection
 metadata:
   name: standalone-1

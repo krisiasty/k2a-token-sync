@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regenerates the CRD schema from the Go types in api/v1alpha1.
+# Regenerates the CRD schema from the Go types in api/v1alpha1 and api/v1beta1.
 #
 # The generated YAML is committed. CI runs this script and fails if the tree
 # changes, so the schema cannot drift from the types it is generated from.
