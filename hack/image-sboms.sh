@@ -33,9 +33,6 @@ if [ -z "${images}" ]; then
   exit 1
 fi
 
-# The same license lookup as the archive SBOMs in .goreleaser.yaml.
-export SYFT_GOLANG_SEARCH_LOCAL_MOD_CACHE_LICENSES=true
-
 written=0
 while read -r image; do
   name=$(jq -r '.name' <<<"${image}")
@@ -52,7 +49,8 @@ while read -r image; do
     esac
     sbom="${dist}/${project}_${version}_image_${platform//\//_}.cdx.json"
     echo "scanning ${source} (${platform}) into ${sbom}"
-    syft scan --quiet "${source}" --platform "${platform}" --output "cyclonedx-json@1.6=${sbom}"
+    # The same settings as the archive SBOMs: see hack/sbom.sh.
+    "$(dirname "$0")/sbom.sh" "${source}" "${sbom}" --platform "${platform}"
     written=$((written + 1))
   done < <(jq -r '.extra.Platforms[]' <<<"${image}")
 done <<<"${images}"

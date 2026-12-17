@@ -1415,6 +1415,12 @@ CycloneDX 1.6 JSON, which Dependency-Track and most SBOM tools can import:
 listed in `checksums.txt`. The image SBOMs are not: they are generated from the pushed image after the release is
 created. Both are covered by the attestations below.
 
+Go modules in the SBOMs are identified by package URL (purl) only, with no CPE. The CPEs that SBOM tools guess for Go
+modules can name a different product in NVD: `google.golang.org/protobuf` would get `google:protobuf`, the C++ library,
+and with it that library's CVEs. Use a source that matches Go modules by purl, such as OSV, GitHub Advisories or Trivy.
+The Go standard library keeps its CPE, `golang:go`, which is accurate. The v0.18.0 SBOMs still carry the guessed CPEs,
+and its image SBOMs also list every file in the image.
+
 Every file on a release, SBOMs included, and every image carry a signed SLSA build provenance attestation. It shows the
 file or image was built by this repository's release workflow from that tag, and has not changed since. To check one,
 with the [GitHub CLI](https://cli.github.com/):

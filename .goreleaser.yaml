@@ -70,25 +70,22 @@ archives:
 
 # A CycloneDX SBOM for each archive, for Dependency-Track, which reads no other
 # format. Syft reads the module list Go embeds in the binary, so the SBOM lists
-# what was linked in, not everything in go.mod. Module licenses come from the
-# local module cache, which the build has just filled. GoReleaser's default
-# arguments add --enrich, which looks them up over the network instead.
+# what was linked in, not everything in go.mod.
 #
-# The spec version is pinned because Syft's default moves with Syft: 1.57.2
-# writes 1.7, and 1.6 is the newest version Dependency-Track is known to import.
-# hack/image-sboms.sh pins the same version, and hack/check-sboms.sh fails the
-# release on any other.
+# hack/sbom.sh runs Syft with the settings every release SBOM shares, image
+# SBOMs included: the CycloneDX version, licenses from the local module cache,
+# no file entries, and no guessed CPEs on Go modules. GoReleaser runs the
+# command from dist/, so the path is relative to that.
 #
 # The SBOMs are listed in checksums.txt. The image SBOMs are made by the
 # release workflow after the images are pushed, so they are not.
 sboms:
   - id: archives
     artifacts: archive
+    cmd: ../hack/sbom.sh
     documents:
       - "{{ .ArtifactName }}.cdx.json"
-    args: ["$artifact", "--output", "cyclonedx-json@1.6=$document"]
-    env:
-      - SYFT_GOLANG_SEARCH_LOCAL_MOD_CACHE_LICENSES=true
+    args: ["$artifact", "$document"]
 
 checksum:
   name_template: checksums.txt
