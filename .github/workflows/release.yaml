@@ -100,6 +100,24 @@ jobs:
           # should be visible rather than inferred from the absence of output.
           echo "::notice::${published} chart(s) published"
 
+      # GoReleaser has already uploaded an SBOM for each archive. The images
+      # are scanned here, because GoReleaser makes no SBOM for an image it
+      # pushes, and BuildKit's SBOM attestation is SPDX only, which
+      # Dependency-Track does not read. The scan reads the index this job just
+      # pushed, by digest, so a tag moved in the meantime cannot change it.
+      #
+      # This runs after the release exists, so a failure here leaves a release
+      # without image SBOMs. To fix one, run hack/image-sboms.sh registry
+      # against the release's dist/ and upload the result with gh release upload.
+      - name: image SBOMs
+        run: |
+          set -euo pipefail
+          ./hack/image-sboms.sh registry
+          ./hack/check-sboms.sh
+          gh release upload "${GITHUB_REF_NAME}" dist/*_image_*.cdx.json --repo "${GITHUB_REPOSITORY}"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
   # Everything the release job does short of publishing: the same checkout, the
   # same pinned tools, the same binaries, and an image for each platform built
   # through the pinned Buildx and BuildKit. Snapshot mode needs no tag, and in
@@ -145,3 +163,12 @@ jobs:
       # implied.
       - name: build a release without publishing it
         run: goreleaser release --snapshot --clean --skip=publish
+
+      # The release scans the index it pushed. A snapshot pushes nothing, so
+      # this scans the images it loaded into the local daemon instead. The
+      # script, Syft and the file names are the same, and so is the check.
+      - name: image SBOMs, and check every SBOM
+        run: |
+          set -euo pipefail
+          ./hack/image-sboms.sh docker
+          ./hack/check-sboms.sh
