@@ -101,10 +101,12 @@ jobs:
           echo "::notice::${published} chart(s) published"
 
   # Everything the release job does short of publishing: the same checkout, the
-  # same pinned tools, the same binaries and the same multi-arch image builds
-  # through the pinned Buildx and BuildKit. Snapshot mode needs no tag, and the
-  # docker build runs in GoReleaser's build phase while only the push lives in
-  # publish — so skipping publish still exercises the part worth exercising.
+  # same pinned tools, the same binaries, and an image for each platform built
+  # through the pinned Buildx and BuildKit. Snapshot mode needs no tag, and in
+  # snapshot mode dockers_v2 builds the images before publish, one platform at a
+  # time, and loads them into the runner's daemon. A real release builds both
+  # platforms in one buildx call and pushes the index, and only that push goes
+  # untested here.
   #
   # It reads git history the way the real changelog does, which is what makes it
   # a genuine test of running with no persisted git credential.

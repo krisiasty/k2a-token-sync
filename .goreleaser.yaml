@@ -20,46 +20,39 @@ builds:
     ldflags:
       - -s -w -X main.version={{ .Version }}
 
-dockers:
-  - id: amd64
-    goos: linux
-    goarch: amd64
+# One buildx invocation builds both platforms and pushes them as a single
+# multi-arch index. The per-platform images inside it are untagged, so a registry
+# cleanup that deletes untagged versions would break every tag here.
+#
+# In snapshot mode (the dry run) GoReleaser instead builds each platform on its
+# own and loads it into the local daemon, because buildx cannot load an index.
+# That checks the Dockerfile and context for both platforms, but not the
+# multi-platform push, which runs only on a real release.
+dockers_v2:
+  - id: k2a-token-sync
     dockerfile: Dockerfile.goreleaser
-    use: buildx
-    image_templates:
-      - "ghcr.io/krisiasty/k2a-token-sync:{{ .Tag }}-amd64"
-    build_flag_templates:
-      - "--platform=linux/amd64"
-      - "--label=org.opencontainers.image.created={{.Date}}"
-      - "--label=org.opencontainers.image.title={{.ProjectName}}"
-      - "--label=org.opencontainers.image.revision={{.FullCommit}}"
-      - "--label=org.opencontainers.image.version={{.Version}}"
-      - "--label=org.opencontainers.image.source=https://github.com/krisiasty/k2a-token-sync"
-
-  - id: arm64
-    goos: linux
-    goarch: arm64
-    dockerfile: Dockerfile.goreleaser
-    use: buildx
-    image_templates:
-      - "ghcr.io/krisiasty/k2a-token-sync:{{ .Tag }}-arm64"
-    build_flag_templates:
-      - "--platform=linux/arm64"
-      - "--label=org.opencontainers.image.created={{.Date}}"
-      - "--label=org.opencontainers.image.title={{.ProjectName}}"
-      - "--label=org.opencontainers.image.revision={{.FullCommit}}"
-      - "--label=org.opencontainers.image.version={{.Version}}"
-      - "--label=org.opencontainers.image.source=https://github.com/krisiasty/k2a-token-sync"
-
-docker_manifests:
-  - name_template: "ghcr.io/krisiasty/k2a-token-sync:{{ .Tag }}"
-    image_templates:
-      - "ghcr.io/krisiasty/k2a-token-sync:{{ .Tag }}-amd64"
-      - "ghcr.io/krisiasty/k2a-token-sync:{{ .Tag }}-arm64"
-  - name_template: "ghcr.io/krisiasty/k2a-token-sync:latest"
-    image_templates:
-      - "ghcr.io/krisiasty/k2a-token-sync:{{ .Tag }}-amd64"
-      - "ghcr.io/krisiasty/k2a-token-sync:{{ .Tag }}-arm64"
+    images:
+      - ghcr.io/krisiasty/k2a-token-sync
+    tags:
+      - "{{ .Tag }}"
+      - latest
+    platforms:
+      - linux/amd64
+      - linux/arm64
+    labels:
+      org.opencontainers.image.created: "{{ .Date }}"
+      org.opencontainers.image.title: "{{ .ProjectName }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.version: "{{ .Version }}"
+      org.opencontainers.image.source: https://github.com/krisiasty/k2a-token-sync
+    # Both are off for now, so the published index holds the two platform
+    # manifests and nothing else. GoReleaser's SBOM default uses BuildKit's
+    # scanner image unpinned. When image SBOMs are added, pass the attestation in
+    # flags with the scanner pinned by digest. BuildKit provenance would describe
+    # only the COPY of a binary built elsewhere, and it is unsigned.
+    sbom: false
+    flags:
+      - --provenance=false
 
 archives:
   - id: all
