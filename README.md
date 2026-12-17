@@ -1413,7 +1413,20 @@ CycloneDX 1.6 JSON, which Dependency-Track and most SBOM tools can import:
 
 `<archive>` is the archive's full file name, such as `k2a-token-sync_X.Y.Z_linux_amd64.tar.gz`. The archive SBOMs are
 listed in `checksums.txt`. The image SBOMs are not: they are generated from the pushed image after the release is
-created.
+created. Both are covered by the attestations below.
+
+Every file on a release, SBOMs included, and every image carry a signed SLSA build provenance attestation. It shows the
+file or image was built by this repository's release workflow from that tag, and has not changed since. To check one,
+with the [GitHub CLI](https://cli.github.com/):
+
+```bash
+gh attestation verify k2a-token-sync_X.Y.Z_linux_amd64.tar.gz --repo krisiasty/k2a-token-sync
+gh attestation verify oci://ghcr.io/krisiasty/k2a-token-sync:vX.Y.Z --repo krisiasty/k2a-token-sync
+```
+
+Add `--signer-workflow krisiasty/k2a-token-sync/.github/workflows/release.yaml` to also require that the release
+workflow, rather than any other workflow in the repository, made the signature. Releases before the first one with
+attestations have none.
 
 Everything that release path pulls in is pinned to something that cannot move: actions to full commit SHAs, images to
 digests, and downloaded release tools to exact versions and committed SHA-256 checksums. A tag or release asset can be
