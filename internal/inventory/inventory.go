@@ -10,6 +10,7 @@ package inventory
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -22,6 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
 
 	"github.com/krisiasty/k2a-token-sync/api/v1beta1"
@@ -85,29 +87,60 @@ func NewClient(dyn dynamic.Interface, namespace string) *Client {
 }
 
 // ErrNotServed means the API server does not serve ClusterConnections at the
-// version this build reads and writes.
+// version this build reads and writes, for a reason that could not be narrowed
+// down to one of the two below.
 var ErrNotServed = fmt.Errorf(
 	"the ClusterConnection CRD is not installed, or predates %s; install or upgrade the k2a-token-sync-crds chart",
 	GroupVersionResource.GroupVersion())
 
-// CheckServed returns ErrNotServed when ClusterConnections cannot be read at this
-// build's version at all, and nil otherwise.
+// ErrNotInstalled means there is no ClusterConnection CRD at all, so no
+// ClusterConnection can exist either.
+var ErrNotInstalled = errors.New(
+	"the ClusterConnection CRD is not installed; install the k2a-token-sync-crds chart")
+
+// ErrOutdated means the ClusterConnection CRD is installed but does not serve
+// this build's version: it predates it. Every ClusterConnection is still there,
+// only unreadable at this version.
+var ErrOutdated = fmt.Errorf(
+	"the ClusterConnection CRD does not serve %s, so it predates this build; upgrade the k2a-token-sync-crds chart",
+	GroupVersionResource.GroupVersion())
+
+// CheckServed reports whether ClusterConnections can be read at this build's
+// version: nil when they can, ErrNotInstalled when there is no CRD, ErrOutdated
+// when there is one that predates this build, and an error wrapping ErrNotServed
+// when it could not tell those two apart.
 //
 // It exists because a Get cannot tell the difference. An object that is gone and
-// a version the API server does not serve — a CRD older than this build — both
-// answer NotFound, and a caller that takes the second for the first acts on an
-// object that is still there. A list can tell them apart: listing a served
-// resource never answers NotFound, since an empty namespace is an empty list. So
-// the probe needs no permission beyond the list every caller already holds, and
-// none on the CRD itself.
+// a version the API server does not serve both answer NotFound, and a caller that
+// takes the second for the first acts on an object that is still there. A list
+// can tell them apart: listing a served resource never answers NotFound, since an
+// empty namespace is an empty list.
 //
-// Any other error is left to the caller's own reads, which report it in context:
-// this answers one question, and "could not ask" is not a no.
-func (c *Client) CheckServed(ctx context.Context) error {
-	if _, err := c.resource.List(ctx, metav1.ListOptions{Limit: 1}); IsCRDMissing(err) {
-		return fmt.Errorf("%w: %w", ErrNotServed, err)
+// The list cannot say why the version is not served, and the two reasons call for
+// opposite answers. With no CRD there are no objects, so a caller cleaning up
+// after one, or checking for a duplicate of one, has nothing to miss; with an old
+// CRD every object is still there. Discovery tells them apart: the API group is
+// listed exactly while some version of the CRD is installed. Every authenticated
+// user may read discovery, so neither probe needs a permission beyond the list
+// every caller already holds, and none on the CRD itself.
+//
+// Any other error from the list is left to the caller's own reads, which report
+// it in context: this answers one question, and "could not ask" is not a no.
+func (c *Client) CheckServed(ctx context.Context, disc discovery.DiscoveryInterface) error {
+	if _, err := c.resource.List(ctx, metav1.ListOptions{Limit: 1}); !IsCRDMissing(err) {
+		return nil
 	}
-	return nil
+
+	groups, err := discovery.ToDiscoveryInterfaceWithContext(disc).ServerGroupsWithContext(ctx)
+	if err != nil {
+		return fmt.Errorf("%w (whether it is installed at all could not be read: %w)", ErrNotServed, err)
+	}
+	for _, group := range groups.Groups {
+		if group.Name == GroupVersionResource.Group {
+			return ErrOutdated
+		}
+	}
+	return ErrNotInstalled
 }
 
 // Get reads one ClusterConnection and resolves it exactly as List does, so

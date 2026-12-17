@@ -8,8 +8,10 @@ import (
 	"testing"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/krisiasty/k2a-token-sync/api/v1beta1"
 	"github.com/krisiasty/k2a-token-sync/internal/config"
@@ -441,5 +443,55 @@ func assertSchemaCondition(t *testing.T, inv *fakeInventory, name string, want m
 	}
 	if cond.Status != want || cond.Reason != reason {
 		t.Errorf("%q: condition = %v/%s, want %v/%s", name, cond.Status, cond.Reason, want, reason)
+	}
+}
+
+// missingThenServedInventory answers the first list as a CRD that does not serve
+// this build's version would, and every later one from the inventory it wraps.
+type missingThenServedInventory struct {
+	*fakeInventory
+	missing bool
+}
+
+func (m *missingThenServedInventory) List(ctx context.Context) ([]inventory.Entry, error) {
+	if m.missing {
+		m.missing = false
+		return nil, apierrors.NewNotFound(schema.GroupResource{Resource: "clusterconnections"}, "")
+	}
+	return m.fakeInventory.List(ctx)
+}
+
+// A schema verdict reached while the CRD was missing or too old says nothing
+// about the CRD that replaces it. Kept for the full interval, it would decide
+// what every status written in the meantime says about the new one.
+func TestTheSchemaIsRecheckedOnceTheCRDIsServedAgain(t *testing.T) {
+	t.Parallel()
+
+	inv := &missingThenServedInventory{fakeInventory: newFakeInventory(), missing: true}
+	var calls int
+	s := newScheduler(inv, nil, nil, slog.New(slog.DiscardHandler), newHealthState())
+	now := time.Now()
+	s.now = func() time.Time { return now }
+	s.schema = func(context.Context) inventory.SchemaCheck {
+		calls++
+		return inventory.SchemaCheck{}
+	}
+
+	s.tick(t.Context())
+	if calls != 1 {
+		t.Fatalf("calls = %d after the first tick, want 1", calls)
+	}
+
+	// Well inside the interval, so only the recovery can account for a second check.
+	now = now.Add(pollInterval)
+	s.tick(t.Context())
+	if calls != 2 {
+		t.Errorf("calls = %d, want 2: the poll that found the CRD again should re-run the check", calls)
+	}
+
+	now = now.Add(pollInterval)
+	s.tick(t.Context())
+	if calls != 2 {
+		t.Errorf("calls = %d, want 2: with the CRD served throughout, the interval applies again", calls)
 	}
 }

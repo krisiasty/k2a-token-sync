@@ -377,13 +377,15 @@ rolling it, so the old version is already gone; the new one logs that the Cluste
 predates `v1beta1`, never becomes ready, and after five minutes without a completed poll fails liveness and restarts.
 Until the CRD chart is upgraded, no credential anywhere is renewed or reissued. `helm upgrade --wait` fails, which is
 the signal; a GitOps tool that syncs both charts independently gives none, so make sure the CRD chart syncs first.
-Upgrading the CRD chart ends it within one poll, with no restart needed. `bootstrap` and `remove` from the new
-release refuse to run against the old CRD, before changing anything.
+Upgrading the CRD chart ends it within one poll, with no restart needed. `bootstrap` (with or without `--print`),
+`remove` and `restrict-rbac` from the new release refuse to run against the old CRD, before changing anything: every
+ClusterConnection is still there, only unreadable at `v1beta1`. They tell an old CRD apart from a missing one, so
+`remove` still cleans up after a CRD chart that was uninstalled.
 
 An older binary keeps working against the new CRD, because it reads `v1alpha1`, which is still served. It does log the
 API server's deprecation warning on every request it makes — once per poll and once per status write. That is noise,
 not a fault, and stops once the application is upgraded. From v0.19.0 on, k2a-token-sync logs each distinct warning
-from the API server once.
+from the API server at most once an hour.
 
 **Before `v1alpha1` is removed** — no earlier than v1.0.0, and not before March 2027 — do three things, in this order:
 

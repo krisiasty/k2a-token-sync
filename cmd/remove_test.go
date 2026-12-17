@@ -1075,13 +1075,62 @@ func TestExecuteRemovalFallsBackAndExplainsAnUnresolvableConnection(t *testing.T
 // the second would fall back to default names, skip the endpoint guard, and tear
 // the downstream half down around an object the daemon is still reconciling.
 // Nothing may be deleted: the only right answer is to stop and name the chart.
-func TestExecuteRemovalRefusesACRDThatDoesNotServeItsVersion(t *testing.T) {
+func TestExecuteRemovalRefusesACRDThatPredatesThisBuild(t *testing.T) {
 	t.Parallel()
 
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
 		runtime.NewScheme(),
 		map[schema.GroupVersionResource]string{inventory.GroupVersionResource: "ClusterConnectionList"},
 		connectionObject("standalone-1", "", nil),
+	)
+	dyn.PrependReactor("*", "clusterconnections", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewNotFound(schema.GroupResource{Resource: "clusterconnections"}, "")
+	})
+
+	localClient := fake.NewClientset(
+		argocdSecret("cluster-standalone-1", map[string]string{argocd.ManagedByLabel: argocd.ManagedByValue}, nil),
+	)
+	// Discovery still lists the group: the CRD is there, at v1alpha1 only.
+	listPredatingCRD(t, localClient)
+	downstreamClient := fake.NewClientset(downstreamFixture()...)
+
+	_, err := executeRemoval(t.Context(), &steps{w: io.Discard}, localClient, dyn, downstreamClient, removeParams{
+		clusterName:     "standalone-1",
+		namespace:       removeNamespace,
+		argocdNamespace: "argocd",
+		fallback:        config.RemovalClusterInput{Name: "standalone-1"},
+	})
+	if !errors.Is(err, inventory.ErrOutdated) {
+		t.Fatalf("executeRemoval = %v, want ErrOutdated", err)
+	}
+	if strings.Contains(err.Error(), "could not find the requested resource") {
+		t.Errorf("the refusal carries client-go's 404 text after the remedy: %v", err)
+	}
+
+	for name, actions := range map[string][]k8stesting.Action{
+		"ClusterConnection": dyn.Actions(),
+		"local":             localClient.Actions(),
+		"downstream":        downstreamClient.Actions(),
+	} {
+		for _, a := range actions {
+			if a.GetVerb() != "get" && a.GetVerb() != "list" {
+				t.Errorf("%s: %s %s ran after the version was found not to be served",
+					name, a.GetVerb(), a.GetResource().Resource)
+			}
+		}
+	}
+}
+
+// With no CRD at all, every ClusterConnection is gone with it — uninstalling the
+// CRD chart deletes them — and what is left behind is exactly what remove's
+// fallback exists to clean up. Refusing here would leave a cluster-admin
+// identity downstream with no supported way to delete it.
+func TestExecuteRemovalCleansUpAfterAnUninstalledCRD(t *testing.T) {
+	t.Parallel()
+
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{inventory.GroupVersionResource: "ClusterConnectionList"},
 	)
 	dyn.PrependReactor("*", "clusterconnections", func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewNotFound(schema.GroupResource{Resource: "clusterconnections"}, "")
@@ -1098,20 +1147,10 @@ func TestExecuteRemovalRefusesACRDThatDoesNotServeItsVersion(t *testing.T) {
 		argocdNamespace: "argocd",
 		fallback:        config.RemovalClusterInput{Name: "standalone-1"},
 	})
-	if !errors.Is(err, inventory.ErrNotServed) {
-		t.Fatalf("executeRemoval = %v, want ErrNotServed", err)
+	if err != nil {
+		t.Fatalf("executeRemoval with no CRD installed = %v, want the fallback cleanup", err)
 	}
-
-	for name, actions := range map[string][]k8stesting.Action{
-		"ClusterConnection": dyn.Actions(),
-		"local":             localClient.Actions(),
-		"downstream":        downstreamClient.Actions(),
-	} {
-		for _, a := range actions {
-			if a.GetVerb() != "get" && a.GetVerb() != "list" {
-				t.Errorf("%s: %s %s ran after the version was found not to be served",
-					name, a.GetVerb(), a.GetResource().Resource)
-			}
-		}
+	if _, err := localClient.CoreV1().Secrets("argocd").Get(t.Context(), "cluster-standalone-1", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Errorf("the leftover ArgoCD Secret was not removed: %v", err)
 	}
 }

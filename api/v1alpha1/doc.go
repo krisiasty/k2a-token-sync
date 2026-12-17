@@ -12,5 +12,9 @@
 // webhook, which is a large amount of machinery to acquire by accident;
 // TestServedVersionsShareOneSchema fails if one appears.
 //
+// Go code importing this package keeps compiling for as long as it exists:
+// everything it exported before v1beta1 is still exported, as a deprecated alias
+// of the v1beta1 declaration of the same name.
+//
 // +groupName=k2a-token-sync.io
 package v1alpha1

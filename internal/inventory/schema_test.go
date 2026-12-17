@@ -160,6 +160,20 @@ func TestAnAbsentCRDIsLeftToTheSchedulerToReport(t *testing.T) {
 	}
 }
 
+// A CRD that predates this build serves only older versions, which is absence
+// at this version, and the scheduler already reports it with the remedy. A
+// second, "unverifiable" report beside it would name the wrong one, and once
+// cached it would outlive the upgrade that fixed the CRD.
+func TestACRDThatPredatesThisBuildIsLeftToTheSchedulerToReport(t *testing.T) {
+	t.Parallel()
+
+	got := CheckSchema(t.Context(), fakeDynamic(crdWith("v1alpha1",
+		jsonFieldNames(v1beta1.ClusterConnectionSpec{}), jsonFieldNames(v1beta1.ClusterConnectionStatus{}))))
+	if got.Stale() || got.Unverifiable != nil {
+		t.Errorf("a CRD predating this build produced a report: stale=%v unverifiable=%v", got.Stale(), got.Unverifiable)
+	}
+}
+
 // The field list comes from reflection precisely so that it cannot fall behind
 // the Go types. If this ever returns fewer names than the struct has JSON
 // fields, every check above quietly narrows and the feature stops covering the

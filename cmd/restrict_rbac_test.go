@@ -2,18 +2,21 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic/fake"
 	kubefake "k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/krisiasty/k2a-token-sync/internal/hardening"
 	"github.com/krisiasty/k2a-token-sync/internal/inventory"
@@ -190,5 +193,35 @@ func TestDryRunAndRejectedConfirmationDoNotWrite(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The allowlist is built from the inventory, so a CRD that predates this build
+// leaves nothing to build it from. A bare 404 would not say which chart to fix;
+// the refusal does, and nothing is written.
+func TestRestrictionNamesTheChartForACRDThatPredatesThisBuild(t *testing.T) {
+	names := commandRestrictionNames()
+	client := kubefake.NewClientset(commandBaselineObjects(names)...)
+	listPredatingCRD(t, client)
+	dyn := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{inventory.GroupVersionResource: "ClusterConnectionList"},
+	)
+	dyn.PrependReactor("list", "clusterconnections", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewNotFound(schema.GroupResource{Resource: "clusterconnections"}, "")
+	})
+
+	var progress, manifest bytes.Buffer
+	err := executeRestriction(t.Context(), client, dyn, restrictRBACParams{
+		names: names, cluster: "test-context", printOnly: true,
+		input: strings.NewReader(""), progress: &progress, manifestOut: &manifest,
+	})
+	if !errors.Is(err, inventory.ErrOutdated) {
+		t.Fatalf("executeRestriction = %v, want ErrOutdated", err)
+	}
+	if !strings.Contains(err.Error(), "k2a-token-sync-crds") {
+		t.Errorf("the refusal does not name the chart to upgrade: %v", err)
+	}
+	if manifest.Len() != 0 {
+		t.Errorf("a manifest was printed from an inventory that could not be read:\n%s", manifest.String())
 	}
 }

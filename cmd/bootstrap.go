@@ -16,6 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -311,7 +312,7 @@ Flags:
 
 	// And for the same reason again, one object further out: a second connection
 	// for a cluster already registered is refused before anything is provisioned.
-	if err := refuseDuplicateEndpoint(ctx, localDyn, *namespace, cluster, !*printOnly, out); err != nil {
+	if err := refuseDuplicateEndpoint(ctx, localDyn, localClient.Discovery(), *namespace, cluster, !*printOnly, out); err != nil {
 		return err
 	}
 
@@ -793,29 +794,33 @@ func printDownstreamManifest(cluster config.Cluster) error {
 // written the other way round is still a duplicate.
 //
 // willApply says whether this run ends by applying the ClusterConnection, as
-// opposed to printing it. When it does, a CRD that does not serve this build's
-// version is refused here too: the apply at the end would fail on it, after the
-// downstream identities had been created and the credential stored.
+// opposed to printing it. It decides only what a missing CRD means: there is no
+// duplicate to find without one, so --print, which hands the manifest to someone
+// who may install the CRD first, can go ahead, while an apply would fail at the
+// end, after the downstream identities had been created and the credential
+// stored. A CRD that exists but predates this build is refused either way: every
+// connection is still there, only unreadable here, so a duplicate cannot be ruled
+// out.
 func refuseDuplicateEndpoint(
 	ctx context.Context,
 	dyn dynamic.Interface,
+	disc discovery.DiscoveryInterface,
 	namespace string,
 	cluster config.Cluster,
 	willApply bool,
 	out *steps,
 ) error {
-	entries, err := inventory.NewClient(dyn, namespace).List(ctx)
-	if inventory.IsCRDMissing(err) {
-		if willApply {
-			return fmt.Errorf("%w.\n  Nothing has been changed", inventory.ErrNotServed)
-		}
-		// --print hands the object to someone else to apply, possibly once the CRD
-		// is in place, so a missing one is not a reason to stop. It is still worth
-		// saying, since the manifest names a version the cluster may not serve.
-		out.warnf("%v, so the manifest below will not apply until it is; and whether this cluster "+
-			"is already registered is unknown", inventory.ErrNotServed)
+	inv := inventory.NewClient(dyn, namespace)
+	switch err := inv.CheckServed(ctx, disc); {
+	case err == nil:
+	case errors.Is(err, inventory.ErrNotInstalled) && !willApply:
+		out.warnf("%v; the manifest below will not apply until it is", err)
 		return nil
+	default:
+		return fmt.Errorf("%w.\n  Nothing has been changed", err)
 	}
+
+	entries, err := inv.List(ctx)
 	if err != nil {
 		// Any other failure to read the inventory — a missing permission, a
 		// transient error — is not evidence of a duplicate, and refusing on it would

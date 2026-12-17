@@ -203,6 +203,11 @@ type scheduler struct {
 	// filter out, and the condition on each object carries the standing state.
 	schemaStale bool
 
+	// crdMissing is whether the last poll found ClusterConnections not served at
+	// this build's version, so the poll that finds them again can re-run the
+	// schema check rather than keep a verdict reached while they were not.
+	crdMissing bool
+
 	now func() time.Time
 }
 
@@ -342,10 +347,21 @@ func (s *scheduler) tick(ctx context.Context) {
 			// not at the version listed, so the API server answers NotFound. Both
 			// have the same remedy, so one message names both.
 			s.logger.Error(inventory.ErrNotServed.Error(), "error", err)
+			s.crdMissing = true
 		} else {
 			s.logger.Error("listing the inventory failed", "error", err)
 		}
 		return
+	}
+
+	if s.crdMissing {
+		// The CRD has just been installed or upgraded. Whatever the schema check
+		// found while it was missing says nothing about the one now served, and it
+		// would otherwise stand for up to schemaCheckInterval — so check again now,
+		// before any status written below picks the old verdict up.
+		s.crdMissing = false
+		s.lastSchemaAt = time.Time{}
+		s.checkSchema(ctx)
 	}
 
 	s.dispatch(ctx)

@@ -170,7 +170,13 @@ func executeRestriction(
 	params restrictRBACParams,
 ) error {
 	out := &steps{w: params.progress}
-	entries, err := inventory.NewClient(dyn, params.names.Namespace).List(ctx)
+	inv := inventory.NewClient(dyn, params.names.Namespace)
+	// The allowlist is built from the inventory, so without one there is nothing
+	// to build it from — and a bare 404 would not say which chart to fix.
+	if err := inv.CheckServed(ctx, client.Discovery()); err != nil {
+		return fmt.Errorf("%w.\n  Nothing has been changed", err)
+	}
+	entries, err := inv.List(ctx)
 	if err != nil {
 		return err
 	}

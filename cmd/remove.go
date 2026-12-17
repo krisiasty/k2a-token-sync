@@ -298,9 +298,11 @@ func executeRemoval(
 	// and falls back to default names. Against a CRD that predates this build's
 	// version, the object is still there and only unreadable: falling back would
 	// tear down around it under names that may not be its own, skip the endpoint
-	// guard, and report it absent while the daemon goes on reconciling it.
-	if err := inv.CheckServed(ctx); err != nil {
-		return nil, fmt.Errorf("%w\n  Nothing has been changed", err)
+	// guard, and report it absent while the daemon goes on reconciling it. With no
+	// CRD at all, though, the object really is gone — uninstalling the CRD chart
+	// deletes every one — and the fallback is exactly what cleans up after it.
+	if err := inv.CheckServed(ctx, localClient.Discovery()); err != nil && !errors.Is(err, inventory.ErrNotInstalled) {
+		return nil, fmt.Errorf("%w.\n  Nothing has been changed", err)
 	}
 
 	// Every guard below is a read, run before this touches anything. The

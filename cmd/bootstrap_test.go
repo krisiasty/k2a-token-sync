@@ -15,6 +15,8 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/discovery"
+	fakediscovery "k8s.io/client-go/discovery/fake"
 	"k8s.io/client-go/dynamic"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	kubefake "k8s.io/client-go/kubernetes/fake"
@@ -279,7 +281,7 @@ func TestBootstrapRefusesToRegisterAClusterTwice(t *testing.T) {
 	t.Parallel()
 
 	err := refuseDuplicateEndpoint(t.Context(),
-		inventoryOf(connectionAt("prod", "10.1.0.10:6443")),
+		inventoryOf(connectionAt("prod", "10.1.0.10:6443")), discoveryServing(),
 		"k2a-token-sync",
 		bootstrapClusterFor(t, "prod-copy", "10.1.0.10"),
 		true, &steps{w: io.Discard})
@@ -304,7 +306,7 @@ func TestBootstrapStaysIdempotentForAClusterItAlreadyRegisters(t *testing.T) {
 	t.Parallel()
 
 	if err := refuseDuplicateEndpoint(t.Context(),
-		inventoryOf(connectionAt("prod", "10.1.0.10:6443")),
+		inventoryOf(connectionAt("prod", "10.1.0.10:6443")), discoveryServing(),
 		"k2a-token-sync",
 		bootstrapClusterFor(t, "prod", "10.1.0.10"),
 		true, &steps{w: io.Discard}); err != nil {
@@ -325,9 +327,36 @@ func inventoryListingWith(err error) dynamic.Interface {
 	return dyn
 }
 
-// notServed is how the API server answers a list at a version the CRD does not
-// serve — including when there is no CRD at all.
+// notServed is how the API server answers a list at a version it does not
+// serve — whether the CRD is too old or not there at all.
 var notServed = apierrors.NewNotFound(schema.GroupResource{Resource: "clusterconnections"}, "")
+
+// discoveryServing lists the given group-versions, the way the API server's
+// discovery does for every CRD version it serves. With none, the ClusterConnection
+// API group is absent, as it is with no CRD installed.
+func discoveryServing(groupVersions ...string) discovery.DiscoveryInterface {
+	disc := &fakediscovery.FakeDiscovery{Fake: &k8stesting.Fake{}}
+	for _, gv := range groupVersions {
+		disc.Resources = append(disc.Resources, &metav1.APIResourceList{GroupVersion: gv})
+	}
+	return disc
+}
+
+// listPredatingCRD makes client's discovery list the ClusterConnection API group
+// at v1alpha1 only, as it does while the installed CRD predates v1beta1.
+func listPredatingCRD(t *testing.T, client *kubefake.Clientset) {
+	t.Helper()
+	disc, ok := client.Discovery().(*fakediscovery.FakeDiscovery)
+	if !ok {
+		t.Fatalf("the fake clientset's discovery is a %T, not a FakeDiscovery", client.Discovery())
+	}
+	disc.Resources = []*metav1.APIResourceList{{GroupVersion: "k2a-token-sync.io/v1alpha1"}}
+}
+
+// predatingCRD is discovery for a CRD that serves only v1alpha1.
+func predatingCRD() discovery.DiscoveryInterface {
+	return discoveryServing("k2a-token-sync.io/v1alpha1")
+}
 
 // An inventory that cannot be read is not evidence of a duplicate, and refusing
 // on it would block a bootstrap the final apply may well complete. It warns and
@@ -339,7 +368,7 @@ func TestBootstrapProceedsWhenTheInventoryCannotBeRead(t *testing.T) {
 		errors.New("no list permission"))
 
 	var out strings.Builder
-	if err := refuseDuplicateEndpoint(t.Context(), inventoryListingWith(forbidden), "k2a-token-sync",
+	if err := refuseDuplicateEndpoint(t.Context(), inventoryListingWith(forbidden), discoveryServing(), "k2a-token-sync",
 		bootstrapClusterFor(t, "first", "10.1.0.10"), true, &steps{w: &out}); err != nil {
 		t.Fatalf("bootstrap refused because it could not read the inventory: %v", err)
 	}
@@ -350,32 +379,49 @@ func TestBootstrapProceedsWhenTheInventoryCannotBeRead(t *testing.T) {
 	}
 }
 
-// A CRD that does not serve this build's version is different: the apply at the
-// end is certain to fail on it, and by then the downstream identities exist and
-// the credential is stored. So it is refused here, before any of that, with the
-// remedy rather than a bare 404 at the end.
-func TestBootstrapRefusesACRDThatDoesNotServeItsVersion(t *testing.T) {
+// A CRD that predates this build still holds every connection, only unreadable
+// at this version, so whether this cluster is already registered cannot be
+// checked. That holds with --print as much as without: printing is how a
+// duplicate gets applied by someone else. So it is refused either way, before
+// anything is provisioned, with the remedy rather than a bare 404.
+func TestBootstrapRefusesACRDThatPredatesThisBuild(t *testing.T) {
 	t.Parallel()
 
-	err := refuseDuplicateEndpoint(t.Context(), inventoryListingWith(notServed), "k2a-token-sync",
-		bootstrapClusterFor(t, "first", "10.1.0.10"), true, &steps{w: io.Discard})
-	if !errors.Is(err, inventory.ErrNotServed) {
-		t.Fatalf("refuseDuplicateEndpoint = %v, want ErrNotServed", err)
-	}
-	if !strings.Contains(err.Error(), "k2a-token-sync-crds") || !strings.Contains(err.Error(), "Nothing has been changed") {
-		t.Errorf("the refusal does not name the remedy and say nothing changed: %v", err)
+	for _, willApply := range []bool{true, false} {
+		err := refuseDuplicateEndpoint(t.Context(), inventoryListingWith(notServed), predatingCRD(), "k2a-token-sync",
+			bootstrapClusterFor(t, "first", "10.1.0.10"), willApply, &steps{w: io.Discard})
+		if !errors.Is(err, inventory.ErrOutdated) {
+			t.Fatalf("willApply=%v: refuseDuplicateEndpoint = %v, want ErrOutdated", willApply, err)
+		}
+		if !strings.Contains(err.Error(), "k2a-token-sync-crds") || !strings.Contains(err.Error(), "Nothing has been changed") {
+			t.Errorf("willApply=%v: the refusal does not name the remedy and say nothing changed: %v", willApply, err)
+		}
 	}
 }
 
-// With --print the manifest is the output, and someone else applies it — maybe
-// once the CRD is in place. Refusing would serve nobody; saying so does.
-func TestBootstrapPrintWarnsAboutACRDThatDoesNotServeItsVersion(t *testing.T) {
+// With no CRD at all the apply at the end is certain to fail, and by then the
+// downstream identities exist and the credential is stored. So it is refused
+// here, before any of that.
+func TestBootstrapRefusesToApplyWithoutACRD(t *testing.T) {
+	t.Parallel()
+
+	err := refuseDuplicateEndpoint(t.Context(), inventoryListingWith(notServed), discoveryServing(), "k2a-token-sync",
+		bootstrapClusterFor(t, "first", "10.1.0.10"), true, &steps{w: io.Discard})
+	if !errors.Is(err, inventory.ErrNotInstalled) {
+		t.Fatalf("refuseDuplicateEndpoint = %v, want ErrNotInstalled", err)
+	}
+}
+
+// With --print and no CRD there is no connection to duplicate, and someone else
+// applies the manifest — maybe once the CRD is in place. Refusing would serve
+// nobody; saying so does.
+func TestBootstrapPrintWarnsAboutAMissingCRD(t *testing.T) {
 	t.Parallel()
 
 	var out strings.Builder
-	if err := refuseDuplicateEndpoint(t.Context(), inventoryListingWith(notServed), "k2a-token-sync",
+	if err := refuseDuplicateEndpoint(t.Context(), inventoryListingWith(notServed), discoveryServing(), "k2a-token-sync",
 		bootstrapClusterFor(t, "first", "10.2.0.20"), false, &steps{w: &out}); err != nil {
-		t.Fatalf("bootstrap --print refused over the CRD: %v", err)
+		t.Fatalf("bootstrap --print refused over a missing CRD: %v", err)
 	}
 	if !strings.Contains(out.String(), "k2a-token-sync-crds") {
 		t.Errorf("nothing was said about the CRD the manifest needs: %q", out.String())
