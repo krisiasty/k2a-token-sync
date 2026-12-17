@@ -84,6 +84,32 @@ func NewClient(dyn dynamic.Interface, namespace string) *Client {
 	return &Client{resource: dyn.Resource(GroupVersionResource).Namespace(namespace)}
 }
 
+// ErrNotServed means the API server does not serve ClusterConnections at the
+// version this build reads and writes.
+var ErrNotServed = fmt.Errorf(
+	"the ClusterConnection CRD is not installed, or predates %s; install or upgrade the k2a-token-sync-crds chart",
+	GroupVersionResource.GroupVersion())
+
+// CheckServed returns ErrNotServed when ClusterConnections cannot be read at this
+// build's version at all, and nil otherwise.
+//
+// It exists because a Get cannot tell the difference. An object that is gone and
+// a version the API server does not serve — a CRD older than this build — both
+// answer NotFound, and a caller that takes the second for the first acts on an
+// object that is still there. A list can tell them apart: listing a served
+// resource never answers NotFound, since an empty namespace is an empty list. So
+// the probe needs no permission beyond the list every caller already holds, and
+// none on the CRD itself.
+//
+// Any other error is left to the caller's own reads, which report it in context:
+// this answers one question, and "could not ask" is not a no.
+func (c *Client) CheckServed(ctx context.Context) error {
+	if _, err := c.resource.List(ctx, metav1.ListOptions{Limit: 1}); IsCRDMissing(err) {
+		return fmt.Errorf("%w: %w", ErrNotServed, err)
+	}
+	return nil
+}
+
 // Get reads one ClusterConnection and resolves it exactly as List does, so
 // removal can act on the same names and annotations the daemon would.
 //

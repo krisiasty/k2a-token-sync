@@ -42,7 +42,7 @@ spec:
       type: date
     deprecated: true
     deprecationWarning: k2a-token-sync.io/v1alpha1 ClusterConnection is deprecated
-      and will be removed no earlier than v1.0.0; use k2a-token-sync.io/v1beta1
+      and will be removed no earlier than v1.0.0 and not before March 2027; use k2a-token-sync.io/v1beta1
     name: v1alpha1
     schema:
       openAPIV3Schema:

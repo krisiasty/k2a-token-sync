@@ -371,9 +371,19 @@ unchanged; only the `apiVersion` is new. [What v1beta1 promises](#what-v1beta1-p
 served from the same objects: `v1beta1` is the version they are stored at, and `v1alpha1` is a deprecated alias that
 still reads and writes them, with a warning. Manifests in git that say `v1alpha1` keep applying unchanged.
 
-The binary speaks only `v1beta1`, which is the one ordering this release makes hard rather than advisable. Upgraded
-before the CRD, it logs that the ClusterConnection CRD is not installed or predates `v1beta1`, and never becomes ready —
-so `helm upgrade --wait` fails instead of reporting success.
+The binary speaks only `v1beta1`, which is the one ordering this release makes hard rather than advisable. **Upgraded
+before the CRD, it stops reconciliation entirely**, not just its own readiness. The chart replaces the pod rather than
+rolling it, so the old version is already gone; the new one logs that the ClusterConnection CRD is not installed or
+predates `v1beta1`, never becomes ready, and after five minutes without a completed poll fails liveness and restarts.
+Until the CRD chart is upgraded, no credential anywhere is renewed or reissued. `helm upgrade --wait` fails, which is
+the signal; a GitOps tool that syncs both charts independently gives none, so make sure the CRD chart syncs first.
+Upgrading the CRD chart ends it within one poll, with no restart needed. `bootstrap` and `remove` from the new
+release refuse to run against the old CRD, before changing anything.
+
+An older binary keeps working against the new CRD, because it reads `v1alpha1`, which is still served. It does log the
+API server's deprecation warning on every request it makes — once per poll and once per status write. That is noise,
+not a fault, and stops once the application is upgraded. From v0.19.0 on, k2a-token-sync logs each distinct warning
+from the API server once.
 
 **Before `v1alpha1` is removed** — no earlier than v1.0.0, and not before March 2027 — do three things, in this order:
 
@@ -391,8 +401,9 @@ kubectl patch crd clusterconnections.k2a-token-sync.io --subresource=status --ty
 Upgrading the CRD alone does not rewrite anything: an object stays stored at `v1alpha1` until something writes it, and
 the CRD's `status.storedVersions` goes on listing `v1alpha1` for exactly that reason. Step 2 is the write, and step 3
 records that it has happened. Step 2 is safe to repeat; if it reports a conflict because k2a-token-sync updated a status
-in between, run it again. Do not run step 3 first: it would let the next release drop a version objects are still
-stored at.
+in between, run it again. With no ClusterConnections at all it fails with `no objects passed to replace`: there is
+nothing to rewrite, so go on to step 3. Do not run step 3 first: it would let the next release drop a version objects
+are still stored at.
 
 Skipping all of this is not dangerous, only blocking. The release that removes `v1alpha1` cannot be applied while
 `storedVersions` still lists it — the API server refuses the CRD upgrade, and nothing is lost. Run steps 2 and 3 and
@@ -400,7 +411,7 @@ upgrade again.
 
 **The CRD chart cannot be rolled back below 0.2.0**, for the same reason: once `v1beta1` is the storage version, a CRD
 that does not serve it is refused. The application can be rolled back as usual, because an older binary reads
-`v1alpha1`, which is still served.
+`v1alpha1`, which is still served — with the deprecation warning in its log on every request, as above.
 
 The whole path is rehearsed in CI on a kind cluster: [`hack/crd-migration-test.sh`](hack/crd-migration-test.sh)
 upgrades from the last published CRD chart, runs the steps above, reads etcd to see the stored version change, then

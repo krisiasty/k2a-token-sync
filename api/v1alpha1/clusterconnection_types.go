@@ -18,7 +18,7 @@ import (
 // removing that Secret stays an explicit operator action.
 //
 // +kubebuilder:object:root=true
-// +kubebuilder:deprecatedversion:warning="k2a-token-sync.io/v1alpha1 ClusterConnection is deprecated and will be removed no earlier than v1.0.0; use k2a-token-sync.io/v1beta1"
+// +kubebuilder:deprecatedversion:warning="k2a-token-sync.io/v1alpha1 ClusterConnection is deprecated and will be removed no earlier than v1.0.0 and not before March 2027; use k2a-token-sync.io/v1beta1"
 // +kubebuilder:resource:shortName=ccon,categories=argocd
 // +kubebuilder:subresource:status
 // +kubebuilder:printcolumn:name="Endpoint",type=string,JSONPath=`.spec.endpoint`

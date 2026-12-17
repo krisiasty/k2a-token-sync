@@ -1069,3 +1069,49 @@ func TestExecuteRemovalFallsBackAndExplainsAnUnresolvableConnection(t *testing.T
 		t.Errorf("output does not also explain that the endpoint-collision guard could not run:\n%s", got)
 	}
 }
+
+// Against a CRD that predates this build's version, a Get of an object that is
+// still there answers NotFound, exactly as for one already deleted. Taking it for
+// the second would fall back to default names, skip the endpoint guard, and tear
+// the downstream half down around an object the daemon is still reconciling.
+// Nothing may be deleted: the only right answer is to stop and name the chart.
+func TestExecuteRemovalRefusesACRDThatDoesNotServeItsVersion(t *testing.T) {
+	t.Parallel()
+
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{inventory.GroupVersionResource: "ClusterConnectionList"},
+		connectionObject("standalone-1", "", nil),
+	)
+	dyn.PrependReactor("*", "clusterconnections", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewNotFound(schema.GroupResource{Resource: "clusterconnections"}, "")
+	})
+
+	localClient := fake.NewClientset(
+		argocdSecret("cluster-standalone-1", map[string]string{argocd.ManagedByLabel: argocd.ManagedByValue}, nil),
+	)
+	downstreamClient := fake.NewClientset(downstreamFixture()...)
+
+	_, err := executeRemoval(t.Context(), &steps{w: io.Discard}, localClient, dyn, downstreamClient, removeParams{
+		clusterName:     "standalone-1",
+		namespace:       removeNamespace,
+		argocdNamespace: "argocd",
+		fallback:        config.RemovalClusterInput{Name: "standalone-1"},
+	})
+	if !errors.Is(err, inventory.ErrNotServed) {
+		t.Fatalf("executeRemoval = %v, want ErrNotServed", err)
+	}
+
+	for name, actions := range map[string][]k8stesting.Action{
+		"ClusterConnection": dyn.Actions(),
+		"local":             localClient.Actions(),
+		"downstream":        downstreamClient.Actions(),
+	} {
+		for _, a := range actions {
+			if a.GetVerb() != "get" && a.GetVerb() != "list" {
+				t.Errorf("%s: %s %s ran after the version was found not to be served",
+					name, a.GetVerb(), a.GetResource().Resource)
+			}
+		}
+	}
+}

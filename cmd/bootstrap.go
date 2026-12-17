@@ -311,7 +311,7 @@ Flags:
 
 	// And for the same reason again, one object further out: a second connection
 	// for a cluster already registered is refused before anything is provisioned.
-	if err := refuseDuplicateEndpoint(ctx, localDyn, *namespace, cluster, out); err != nil {
+	if err := refuseDuplicateEndpoint(ctx, localDyn, *namespace, cluster, !*printOnly, out); err != nil {
 		return err
 	}
 
@@ -791,19 +791,36 @@ func printDownstreamManifest(cluster config.Cluster) error {
 // bootstrap and the daemon cannot disagree about which endpoints are one cluster:
 // "10.1.0.10" and "https://10.1.0.10:6443/" resolve identically, and a duplicate
 // written the other way round is still a duplicate.
+//
+// willApply says whether this run ends by applying the ClusterConnection, as
+// opposed to printing it. When it does, a CRD that does not serve this build's
+// version is refused here too: the apply at the end would fail on it, after the
+// downstream identities had been created and the credential stored.
 func refuseDuplicateEndpoint(
 	ctx context.Context,
 	dyn dynamic.Interface,
 	namespace string,
 	cluster config.Cluster,
+	willApply bool,
 	out *steps,
 ) error {
 	entries, err := inventory.NewClient(dyn, namespace).List(ctx)
+	if inventory.IsCRDMissing(err) {
+		if willApply {
+			return fmt.Errorf("%w.\n  Nothing has been changed", inventory.ErrNotServed)
+		}
+		// --print hands the object to someone else to apply, possibly once the CRD
+		// is in place, so a missing one is not a reason to stop. It is still worth
+		// saying, since the manifest names a version the cluster may not serve.
+		out.warnf("%v, so the manifest below will not apply until it is; and whether this cluster "+
+			"is already registered is unknown", inventory.ErrNotServed)
+		return nil
+	}
 	if err != nil {
-		// An inventory that cannot be read is not evidence of a duplicate, and
-		// refusing on it would block the first bootstrap on an installation where the
-		// CRD has not been applied yet — which is every installation, once. The
-		// daemon still catches whatever this misses.
+		// Any other failure to read the inventory — a missing permission, a
+		// transient error — is not evidence of a duplicate, and refusing on it would
+		// block a bootstrap the apply at the end may well complete. The daemon
+		// still catches whatever this misses.
 		out.warnf("could not read the ClusterConnections in %s, so whether this cluster is already registered "+
 			"is unknown: %v", namespace, err)
 		return nil

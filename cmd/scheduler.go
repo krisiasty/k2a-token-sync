@@ -341,9 +341,7 @@ func (s *scheduler) tick(ctx context.Context) {
 			// A CRD older than this build looks exactly like no CRD: it exists, but
 			// not at the version listed, so the API server answers NotFound. Both
 			// have the same remedy, so one message names both.
-			s.logger.Error("the ClusterConnection CRD is not installed, or predates "+
-				inventory.GroupVersionResource.GroupVersion().String()+
-				"; install or upgrade the k2a-token-sync-crds chart", "error", err)
+			s.logger.Error(inventory.ErrNotServed.Error(), "error", err)
 		} else {
 			s.logger.Error("listing the inventory failed", "error", err)
 		}

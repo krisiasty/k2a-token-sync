@@ -294,6 +294,15 @@ func executeRemoval(
 ) ([]remainingItem, error) {
 	inv := inventory.NewClient(dyn, params.namespace)
 
+	// First, because resolveRemovalCluster reads a NotFound as "already deleted"
+	// and falls back to default names. Against a CRD that predates this build's
+	// version, the object is still there and only unreadable: falling back would
+	// tear down around it under names that may not be its own, skip the endpoint
+	// guard, and report it absent while the daemon goes on reconciling it.
+	if err := inv.CheckServed(ctx); err != nil {
+		return nil, fmt.Errorf("%w\n  Nothing has been changed", err)
+	}
+
 	// Every guard below is a read, run before this touches anything. The
 	// ClusterConnection is read here rather than re-derived, so a non-default
 	// spec.secretName or serviceAccount is never missed.

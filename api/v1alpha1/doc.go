@@ -2,7 +2,8 @@
 //
 // It is still served so that manifests written against it keep applying, but it
 // is no longer stored and k2a-token-sync neither reads nor writes it: v1beta1 is
-// both. It is scheduled for removal no earlier than v1.0.0.
+// both. It is scheduled for removal no earlier than v1.0.0 and not before
+// March 2027, the same date its deprecation warning gives.
 //
 // It carries no types of its own. Spec and status are v1beta1's, so the schema
 // the API server serves for both versions is identical by construction, and the

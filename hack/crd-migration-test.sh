@@ -6,8 +6,9 @@
 # It runs the upgrade path the README documents, in order, and checks what each
 # step leaves behind:
 #
-#   1. install the last published CRD chart, which serves v1alpha1 only, and
-#      create a ClusterConnection through it, status included;
+#   1. install the last published CRD chart, which serves v1alpha1 only, check
+#      that the rewrite step fails as documented while the inventory is empty,
+#      and create a ClusterConnection through it, status included;
 #   2. upgrade to the CRD chart in this tree, and read the object back through
 #      both versions — same uid, same spec, same status;
 #   3. confirm that dropping v1alpha1 is refused while objects may still be
@@ -82,6 +83,13 @@ kubectl create namespace "${NS}"
 helm install k2a-token-sync-crds oci://ghcr.io/krisiasty/charts/k2a-token-sync-crds \
   --version "${FROM_VERSION}" --namespace "${NS}" --wait
 kubectl wait --for condition=established --timeout=60s "crd/${CRD}"
+
+step "the rewrite step on an empty inventory fails as the README says, changing nothing"
+if out=$(kubectl get clusterconnections.k2a-token-sync.io --all-namespaces -o json | kubectl replace -f - 2>&1); then
+  fail "rewriting an empty inventory succeeded; the README says it fails"
+fi
+echo "${out}"
+grep -q "no objects passed to replace" <<<"${out}" || fail "an empty inventory failed for a reason the README does not give"
 
 step "create a ClusterConnection through v1alpha1, with a status"
 sed 's#k2a-token-sync.io/v1beta1#k2a-token-sync.io/v1alpha1#' examples/cluster-connection.yaml |
