@@ -1467,10 +1467,10 @@ gh workflow run Release --ref my-branch
 ```
 
 That takes about four minutes and publishes nothing: the same checkout and the same pinned tools, the same binaries and
-the same multi-arch images, built by a job with no write permissions and no registry login. It is worth doing because a
-release that fails half way through is the expensive kind — GoReleaser pushes images before it creates the GitHub
-release, so an interrupted one leaves `ghcr.io` tags, including `latest`, pointing at a version that has no release
-behind it.
+an image for each platform, built by a job with no write permissions and no registry login. Only the final multi-arch
+push is left for the real release. It is worth doing because a release that fails half way through is the expensive
+kind — GoReleaser pushes images before it creates the GitHub release, so an interrupted one leaves `ghcr.io` tags,
+including `latest`, pointing at a version that has no release behind it.
 
 ### Versioning
 
