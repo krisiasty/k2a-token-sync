@@ -11,7 +11,8 @@ on:
   workflow_dispatch:
 
 # Read-only by default, so a job has to ask for anything more. Only the job that
-# actually publishes asks.
+# publishes and the job that signs what it published ask, and neither gets the
+# other's permissions.
 permissions:
   contents: read
 
@@ -22,7 +23,7 @@ permissions:
 # release that SHA is, and is what Dependabot rewrites when it bumps the pin.
 #
 # The tools those actions would otherwise download are pinned by checksum in
-# .github/actions/release-tools, which both jobs below use.
+# .github/actions/release-tools, which the release and dry-run jobs use.
 jobs:
   release:
     name: release
@@ -32,6 +33,11 @@ jobs:
     permissions:
       contents: write  # create GitHub release
       packages: write  # push to ghcr.io
+
+    # The attest job signs the image by digest, and the digest is only known
+    # here, after the push.
+    outputs:
+      image-digest: ${{ steps.image.outputs.digest }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -66,6 +72,20 @@ jobs:
         run: goreleaser release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # GoReleaser records the pushed index's digest in dist/artifacts.json,
+      # once for each tag. Both tags must name the same index, so anything
+      # other than one digest is an error, not something to pick from.
+      - name: record the image digest
+        id: image
+        run: |
+          set -euo pipefail
+          digest=$(jq -r '
+            [.[] | select(.type == "Docker Image") | .extra.Digest] | unique
+            | if length == 1 then .[0]
+              else error("expected one image digest, found \(length)") end
+          ' dist/artifacts.json)
+          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
 
       - name: setup helm
         uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
@@ -117,6 +137,60 @@ jobs:
           gh release upload "${GITHUB_REF_NAME}" dist/*_image_*.cdx.json --repo "${GITHUB_REPOSITORY}"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Signs what the release job published: a SLSA build provenance attestation
+  # for every file on the release and for the image index, stored with GitHub
+  # and recorded in Sigstore's public transparency log. Anyone can then check
+  # that a file or image came from this workflow, at this tag, unchanged:
+  #
+  #   gh attestation verify <file> --repo krisiasty/k2a-token-sync
+  #   gh attestation verify oci://ghcr.io/krisiasty/k2a-token-sync:<tag> --repo krisiasty/k2a-token-sync
+  #
+  # It covers the image SBOMs too, which are not in checksums.txt.
+  #
+  # A separate job for two reasons. Only this job can mint the OIDC token that
+  # signing needs, and it runs no code from the repository and none of the
+  # release tools, so nothing else can use that token. And it can be re-run on
+  # its own if it fails, which the release job cannot: GoReleaser would find the
+  # release already exists.
+  #
+  # The attestations stay with GitHub, not in ghcr.io. gh attestation verify
+  # finds the image's by digest without them, and pushing them would add an
+  # entry to the package and need another permission.
+  attest:
+    name: attest
+    needs: release
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read  # download the release
+      id-token: write  # get a Sigstore signing certificate
+      attestations: write  # store the attestations
+
+    steps:
+      # Signs what users download, so the files come from the release itself
+      # rather than from the release job. checksums.txt is checked first, so a
+      # file that changed in between is refused rather than signed.
+      - name: download the release
+        run: |
+          set -euo pipefail
+          gh release download "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --dir release
+          cd release
+          sha256sum --check --strict checksums.txt
+          ls -l
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: attest the release files
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/*
+
+      - name: attest the image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/krisiasty/k2a-token-sync
+          subject-digest: ${{ needs.release.outputs.image-digest }}
 
   # Everything the release job does short of publishing: the same checkout, the
   # same pinned tools, the same binaries, and an image for each platform built
