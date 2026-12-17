@@ -9,7 +9,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/krisiasty/k2a-token-sync/api/v1alpha1"
+	"github.com/krisiasty/k2a-token-sync/api/v1beta1"
 )
 
 // recordedEvent is one Event the poll asked for.
@@ -78,8 +78,8 @@ func TestARejectedSpecIsRecordedOnceRatherThanEveryPoll(t *testing.T) {
 	}
 	// The condition reason, not a name of its own, so the Events section and the
 	// Ready condition agree about what is wrong.
-	if written.Reason != v1alpha1.ReasonInvalidSpec {
-		t.Errorf("the event reason is %q, want the condition's %q", written.Reason, v1alpha1.ReasonInvalidSpec)
+	if written.Reason != v1beta1.ReasonInvalidSpec {
+		t.Errorf("the event reason is %q, want the condition's %q", written.Reason, v1beta1.ReasonInvalidSpec)
 	}
 	if written.Message != inv.invalid["broken"] {
 		t.Errorf("the message is %q, want the reason the spec was rejected", written.Message)
@@ -105,15 +105,15 @@ func TestAContestedSecretIsRecordedAsAConflict(t *testing.T) {
 
 	inv := newFakeInventory("contested")
 	inv.invalid["contested"] = reason
-	inv.cause["contested"] = v1alpha1.ReasonSecretNameConflict
+	inv.cause["contested"] = v1beta1.ReasonSecretNameConflict
 	s := testScheduler(t, inv, newFakeReconciler())
 	recorder := recorderFor(t, s)
 
 	s.tick(t.Context())
 
 	written := only(t, recorder.recorded())
-	if written.Reason != v1alpha1.ReasonSecretNameConflict {
-		t.Errorf("the event reason is %q, want %q", written.Reason, v1alpha1.ReasonSecretNameConflict)
+	if written.Reason != v1beta1.ReasonSecretNameConflict {
+		t.Errorf("the event reason is %q, want %q", written.Reason, v1beta1.ReasonSecretNameConflict)
 	}
 	if !strings.Contains(written.Message, "cluster-shared") {
 		t.Errorf("the message does not name the contested Secret: %q", written.Message)
@@ -129,7 +129,7 @@ func TestAWithdrawnVerdictIsRecorded(t *testing.T) {
 	ctx := t.Context()
 	inv := newFakeInventory("contested")
 	inv.invalid["contested"] = `secretName "cluster-shared" is also claimed by "other"`
-	inv.cause["contested"] = v1alpha1.ReasonSecretNameConflict
+	inv.cause["contested"] = v1beta1.ReasonSecretNameConflict
 	s := testScheduler(t, inv, newFakeReconciler())
 	recorder := recorderFor(t, s)
 
@@ -152,8 +152,8 @@ func TestAWithdrawnVerdictIsRecorded(t *testing.T) {
 	if resumed.Type != corev1.EventTypeNormal {
 		t.Errorf("the event is %s, want %s", resumed.Type, corev1.EventTypeNormal)
 	}
-	if resumed.Reason != v1alpha1.ReasonReconciliationResumed {
-		t.Errorf("the event reason is %q, want %q", resumed.Reason, v1alpha1.ReasonReconciliationResumed)
+	if resumed.Reason != v1beta1.ReasonReconciliationResumed {
+		t.Errorf("the event reason is %q, want %q", resumed.Reason, v1beta1.ReasonReconciliationResumed)
 	}
 
 	// And not again on the polls that follow, since there is no longer a transition.

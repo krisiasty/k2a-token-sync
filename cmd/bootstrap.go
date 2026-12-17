@@ -16,12 +16,13 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/yaml"
 
-	"github.com/krisiasty/k2a-token-sync/api/v1alpha1"
+	"github.com/krisiasty/k2a-token-sync/api/v1beta1"
 	"github.com/krisiasty/k2a-token-sync/internal/argocd"
 	"github.com/krisiasty/k2a-token-sync/internal/config"
 	"github.com/krisiasty/k2a-token-sync/internal/downstream"
@@ -311,7 +312,7 @@ Flags:
 
 	// And for the same reason again, one object further out: a second connection
 	// for a cluster already registered is refused before anything is provisioned.
-	if err := refuseDuplicateEndpoint(ctx, localDyn, *namespace, cluster, out); err != nil {
+	if err := refuseDuplicateEndpoint(ctx, localDyn, localClient.Discovery(), *namespace, cluster, !*printOnly, out); err != nil {
 		return err
 	}
 
@@ -674,7 +675,7 @@ func verifyCredential(ctx context.Context, cluster config.Cluster, creds *kubecl
 // Secret was expected. It goes on the object rather than being remembered here
 // because the pass that notices is a different process, days later: bootstrap is
 // the only place the intent exists, and the object is the only place it survives.
-func connectionFor(cluster config.Cluster, namespace string, adopted bool) *v1alpha1.ClusterConnection {
+func connectionFor(cluster config.Cluster, namespace string, adopted bool) *v1beta1.ClusterConnection {
 	// Only when it differs from the schema's default, for the reason given on the
 	// spec below.
 	var clusterRole string
@@ -684,11 +685,11 @@ func connectionFor(cluster config.Cluster, namespace string, adopted bool) *v1al
 
 	var annotations map[string]string
 	if adopted {
-		annotations = map[string]string{v1alpha1.AnnotationAdopted: "true"}
+		annotations = map[string]string{v1beta1.AnnotationAdopted: "true"}
 	}
-	return &v1alpha1.ClusterConnection{
+	return &v1beta1.ClusterConnection{
 		TypeMeta: metav1.TypeMeta{
-			APIVersion: "k2a-token-sync.io/v1alpha1",
+			APIVersion: "k2a-token-sync.io/v1beta1",
 			Kind:       "ClusterConnection",
 		},
 		ObjectMeta: metav1.ObjectMeta{
@@ -696,7 +697,7 @@ func connectionFor(cluster config.Cluster, namespace string, adopted bool) *v1al
 			Namespace:   namespace,
 			Annotations: annotations,
 		},
-		Spec: v1alpha1.ClusterConnectionSpec{
+		Spec: v1beta1.ClusterConnectionSpec{
 			Endpoint:   cluster.Endpoint,
 			SecretName: cluster.SecretName,
 			// Scoping is emitted only when it differs from what the schema would
@@ -721,8 +722,8 @@ func renderConnection(cluster config.Cluster, namespace string, adopted bool) ([
 	conn := connectionFor(cluster, namespace, adopted)
 	raw, err := yaml.Marshal(struct {
 		metav1.TypeMeta `json:",inline"`
-		Metadata        metav1.ObjectMeta              `json:"metadata"`
-		Spec            v1alpha1.ClusterConnectionSpec `json:"spec"`
+		Metadata        metav1.ObjectMeta             `json:"metadata"`
+		Spec            v1beta1.ClusterConnectionSpec `json:"spec"`
 	}{TypeMeta: conn.TypeMeta, Metadata: conn.ObjectMeta, Spec: conn.Spec})
 	if err != nil {
 		return nil, fmt.Errorf("encoding the ClusterConnection: %w", err)
@@ -791,19 +792,40 @@ func printDownstreamManifest(cluster config.Cluster) error {
 // bootstrap and the daemon cannot disagree about which endpoints are one cluster:
 // "10.1.0.10" and "https://10.1.0.10:6443/" resolve identically, and a duplicate
 // written the other way round is still a duplicate.
+//
+// willApply says whether this run ends by applying the ClusterConnection, as
+// opposed to printing it. It decides only what a missing CRD means: there is no
+// duplicate to find without one, so --print, which hands the manifest to someone
+// who may install the CRD first, can go ahead, while an apply would fail at the
+// end, after the downstream identities had been created and the credential
+// stored. A CRD that exists but predates this build is refused either way: every
+// connection is still there, only unreadable here, so a duplicate cannot be ruled
+// out.
 func refuseDuplicateEndpoint(
 	ctx context.Context,
 	dyn dynamic.Interface,
+	disc discovery.DiscoveryInterface,
 	namespace string,
 	cluster config.Cluster,
+	willApply bool,
 	out *steps,
 ) error {
-	entries, err := inventory.NewClient(dyn, namespace).List(ctx)
+	inv := inventory.NewClient(dyn, namespace)
+	switch err := inv.CheckServed(ctx, disc); {
+	case err == nil:
+	case errors.Is(err, inventory.ErrNotInstalled) && !willApply:
+		out.warnf("%v; the manifest below will not apply until it is", err)
+		return nil
+	default:
+		return fmt.Errorf("%w.\n  Nothing has been changed", err)
+	}
+
+	entries, err := inv.List(ctx)
 	if err != nil {
-		// An inventory that cannot be read is not evidence of a duplicate, and
-		// refusing on it would block the first bootstrap on an installation where the
-		// CRD has not been applied yet — which is every installation, once. The
-		// daemon still catches whatever this misses.
+		// Any other failure to read the inventory — a missing permission, a
+		// transient error — is not evidence of a duplicate, and refusing on it would
+		// block a bootstrap the apply at the end may well complete. The daemon
+		// still catches whatever this misses.
 		out.warnf("could not read the ClusterConnections in %s, so whether this cluster is already registered "+
 			"is unknown: %v", namespace, err)
 		return nil

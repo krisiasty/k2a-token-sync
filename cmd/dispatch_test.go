@@ -13,7 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/krisiasty/k2a-token-sync/api/v1alpha1"
+	"github.com/krisiasty/k2a-token-sync/api/v1beta1"
 	"github.com/krisiasty/k2a-token-sync/internal/config"
 	"github.com/krisiasty/k2a-token-sync/internal/inventory"
 )
@@ -27,7 +27,7 @@ type fakeInventory struct {
 	writes   int
 	deadline time.Time
 	hadNo    bool
-	written  map[string]v1alpha1.ClusterConnectionStatus
+	written  map[string]v1beta1.ClusterConnectionStatus
 
 	// invalid, generation and prior stand for what the API would hold: a Secret
 	// another connection claims, an edited spec, and a status left behind by an
@@ -35,7 +35,7 @@ type fakeInventory struct {
 	invalid    map[string]string
 	cause      map[string]string
 	generation int64
-	prior      map[string]v1alpha1.ClusterConnectionStatus
+	prior      map[string]v1beta1.ClusterConnectionStatus
 
 	// displayName is the display name each entry carries, as the real inventory
 	// fills it. An entry with none has an empty DisplayName.
@@ -53,10 +53,10 @@ type fakeInventory struct {
 func newFakeInventory(names ...string) *fakeInventory {
 	return &fakeInventory{
 		names:       names,
-		written:     map[string]v1alpha1.ClusterConnectionStatus{},
+		written:     map[string]v1beta1.ClusterConnectionStatus{},
 		invalid:     map[string]string{},
 		cause:       map[string]string{},
-		prior:       map[string]v1alpha1.ClusterConnectionStatus{},
+		prior:       map[string]v1beta1.ClusterConnectionStatus{},
 		displayName: map[string]string{},
 		generation:  1,
 	}
@@ -65,16 +65,16 @@ func newFakeInventory(names ...string) *fakeInventory {
 // readyStatus is a status of the kind a previous process would have left in the
 // API: the cluster reconciled, and said so. It describes generation 1, so it goes
 // stale the moment a test edits the spec.
-func readyStatus() v1alpha1.ClusterConnectionStatus {
+func readyStatus() v1beta1.ClusterConnectionStatus {
 	const generation = int64(1)
 
-	return v1alpha1.ClusterConnectionStatus{
+	return v1beta1.ClusterConnectionStatus{
 		ObservedGeneration: generation,
 		LastAction:         "up-to-date",
 		Conditions: []metav1.Condition{{
-			Type:               v1alpha1.ConditionReady,
+			Type:               v1beta1.ConditionReady,
 			Status:             metav1.ConditionTrue,
-			Reason:             v1alpha1.ReasonReady,
+			Reason:             v1beta1.ReasonReady,
 			Message:            "ArgoCD holds a current credential for this cluster",
 			ObservedGeneration: generation,
 			LastTransitionTime: metav1.Now(),
@@ -126,10 +126,10 @@ func (f *fakeInventory) invalidCause(name string) string {
 	if cause := f.cause[name]; cause != "" {
 		return cause
 	}
-	return v1alpha1.ReasonInvalidSpec
+	return v1beta1.ReasonInvalidSpec
 }
 
-func (f *fakeInventory) UpdateStatus(_ context.Context, name string, status v1alpha1.ClusterConnectionStatus) error {
+func (f *fakeInventory) UpdateStatus(_ context.Context, name string, status v1beta1.ClusterConnectionStatus) error {
 	f.mu.Lock()
 	f.written[name] = status
 	f.writes++
@@ -187,9 +187,9 @@ func newFakeReconciler(held ...string) *fakeReconciler {
 func (f *fakeReconciler) Cluster(
 	ctx context.Context,
 	cluster config.Cluster,
-	prior v1alpha1.ClusterConnectionStatus,
+	prior v1beta1.ClusterConnectionStatus,
 	generation int64,
-) (v1alpha1.ClusterConnectionStatus, error) {
+) (v1beta1.ClusterConnectionStatus, error) {
 	f.mu.Lock()
 	f.calls[cluster.Name]++
 	f.inFlight++
@@ -220,9 +220,9 @@ func (f *fakeReconciler) Cluster(
 	// The real reconciler sets Ready on every path it returns from, and tests about
 	// stale conditions depend on that, so the fake does too.
 	meta.SetStatusCondition(&status.Conditions, metav1.Condition{
-		Type:               v1alpha1.ConditionReady,
+		Type:               v1beta1.ConditionReady,
 		Status:             metav1.ConditionTrue,
-		Reason:             v1alpha1.ReasonReady,
+		Reason:             v1beta1.ReasonReady,
 		Message:            "ArgoCD holds a current credential for this cluster",
 		ObservedGeneration: generation,
 	})
@@ -800,9 +800,9 @@ type failingReconciler struct {
 func (f *failingReconciler) Cluster(
 	_ context.Context,
 	cluster config.Cluster,
-	prior v1alpha1.ClusterConnectionStatus,
+	prior v1beta1.ClusterConnectionStatus,
 	generation int64,
-) (v1alpha1.ClusterConnectionStatus, error) {
+) (v1beta1.ClusterConnectionStatus, error) {
 	if !f.fail[cluster.Name] {
 		return prior, nil
 	}
@@ -811,9 +811,9 @@ func (f *failingReconciler) Cluster(
 	err := errors.New("downstream is unreachable")
 	status := prior
 	meta.SetStatusCondition(&status.Conditions, metav1.Condition{
-		Type:               v1alpha1.ConditionReady,
+		Type:               v1beta1.ConditionReady,
 		Status:             metav1.ConditionFalse,
-		Reason:             v1alpha1.ReasonEndpointUnreachable,
+		Reason:             v1beta1.ReasonEndpointUnreachable,
 		Message:            err.Error(),
 		ObservedGeneration: generation,
 	})

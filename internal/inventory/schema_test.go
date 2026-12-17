@@ -12,7 +12,7 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8stesting "k8s.io/client-go/testing"
 
-	"github.com/krisiasty/k2a-token-sync/api/v1alpha1"
+	"github.com/krisiasty/k2a-token-sync/api/v1beta1"
 )
 
 // crdWith builds a CRD serving the given spec and status property names, which
@@ -69,7 +69,7 @@ func TestASchemaOlderThanTheBinaryNamesWhatItWouldDiscard(t *testing.T) {
 		"selfServiceAccountName", "tokenTTL", "selfTokenTTL", "expiryWarnThreshold",
 		"labels", "annotations",
 	}
-	client := fakeDynamic(crdWith(GroupVersionResource.Version, old, jsonFieldNames(v1alpha1.ClusterConnectionStatus{})))
+	client := fakeDynamic(crdWith(GroupVersionResource.Version, old, jsonFieldNames(v1beta1.ClusterConnectionStatus{})))
 
 	got := CheckSchema(t.Context(), client)
 	if got.Unverifiable != nil {
@@ -95,8 +95,8 @@ func TestACurrentSchemaReportsNothing(t *testing.T) {
 	t.Parallel()
 
 	client := fakeDynamic(crdWith(GroupVersionResource.Version,
-		jsonFieldNames(v1alpha1.ClusterConnectionSpec{}),
-		jsonFieldNames(v1alpha1.ClusterConnectionStatus{})))
+		jsonFieldNames(v1beta1.ClusterConnectionSpec{}),
+		jsonFieldNames(v1beta1.ClusterConnectionStatus{})))
 
 	got := CheckSchema(t.Context(), client)
 	if got.Stale() {
@@ -114,9 +114,9 @@ func TestACurrentSchemaReportsNothing(t *testing.T) {
 func TestASchemaNewerThanTheBinaryIsSilent(t *testing.T) {
 	t.Parallel()
 
-	future := append(jsonFieldNames(v1alpha1.ClusterConnectionSpec{}), "somethingAddedLater")
+	future := append(jsonFieldNames(v1beta1.ClusterConnectionSpec{}), "somethingAddedLater")
 	client := fakeDynamic(crdWith(GroupVersionResource.Version, future,
-		jsonFieldNames(v1alpha1.ClusterConnectionStatus{})))
+		jsonFieldNames(v1beta1.ClusterConnectionStatus{})))
 
 	got := CheckSchema(t.Context(), client)
 	if got.Stale() {
@@ -160,6 +160,20 @@ func TestAnAbsentCRDIsLeftToTheSchedulerToReport(t *testing.T) {
 	}
 }
 
+// A CRD that predates this build serves only older versions, which is absence
+// at this version, and the scheduler already reports it with the remedy. A
+// second, "unverifiable" report beside it would name the wrong one, and once
+// cached it would outlive the upgrade that fixed the CRD.
+func TestACRDThatPredatesThisBuildIsLeftToTheSchedulerToReport(t *testing.T) {
+	t.Parallel()
+
+	got := CheckSchema(t.Context(), fakeDynamic(crdWith("v1alpha1",
+		jsonFieldNames(v1beta1.ClusterConnectionSpec{}), jsonFieldNames(v1beta1.ClusterConnectionStatus{}))))
+	if got.Stale() || got.Unverifiable != nil {
+		t.Errorf("a CRD predating this build produced a report: stale=%v unverifiable=%v", got.Stale(), got.Unverifiable)
+	}
+}
+
 // The field list comes from reflection precisely so that it cannot fall behind
 // the Go types. If this ever returns fewer names than the struct has JSON
 // fields, every check above quietly narrows and the feature stops covering the
@@ -167,7 +181,7 @@ func TestAnAbsentCRDIsLeftToTheSchedulerToReport(t *testing.T) {
 func TestFieldNamesComeFromTheTypeItself(t *testing.T) {
 	t.Parallel()
 
-	got := jsonFieldNames(v1alpha1.ClusterConnectionSpec{})
+	got := jsonFieldNames(v1beta1.ClusterConnectionSpec{})
 	for _, want := range []string{"endpoint", "clusterRole", "namespaces", "clusterResources"} {
 		if !contains(got, want) {
 			t.Errorf("jsonFieldNames does not report %q; the check would not cover it", want)

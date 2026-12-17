@@ -11,6 +11,8 @@ import (
 	"sync"
 	"syscall"
 
+	"k8s.io/client-go/rest"
+
 	"github.com/krisiasty/k2a-token-sync/internal/config"
 	"github.com/krisiasty/k2a-token-sync/internal/events"
 	"github.com/krisiasty/k2a-token-sync/internal/inventory"
@@ -92,6 +94,10 @@ func runSync(logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("invalid configuration: %w", err)
 	}
+
+	// Before any client exists. Process-wide rather than per rest.Config, so it
+	// covers every client this process builds, including the downstream ones.
+	rest.SetDefaultWarningHandler(newAPIWarnings(logger))
 
 	local, err := kubeclient.NewClient()
 	if err != nil {

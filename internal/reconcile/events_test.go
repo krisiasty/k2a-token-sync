@@ -28,7 +28,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
-	"github.com/krisiasty/k2a-token-sync/api/v1alpha1"
+	"github.com/krisiasty/k2a-token-sync/api/v1beta1"
 	"github.com/krisiasty/k2a-token-sync/internal/config"
 )
 
@@ -99,7 +99,7 @@ func TestAnUnchangedPassRecordsNothing(t *testing.T) {
 	ctx := t.Context()
 	h := newPassHarness(t)
 
-	first, err := h.reconciler.Cluster(ctx, h.cluster, v1alpha1.ClusterConnectionStatus{}, 1)
+	first, err := h.reconciler.Cluster(ctx, h.cluster, v1beta1.ClusterConnectionStatus{}, 1)
 	if err != nil {
 		t.Fatalf("the first pass failed, so there is no steady state to test: %v", err)
 	}
@@ -107,8 +107,8 @@ func TestAnUnchangedPassRecordsNothing(t *testing.T) {
 	// because it is also what proves the second pass reached the same code and chose
 	// differently, rather than failing early somewhere before any of it.
 	reissued := only(t, h.recorder.recorded())
-	if reissued.Reason != v1alpha1.ReasonCredentialReissued {
-		t.Fatalf("the first pass recorded %q, want %q", reissued.Reason, v1alpha1.ReasonCredentialReissued)
+	if reissued.Reason != v1beta1.ReasonCredentialReissued {
+		t.Fatalf("the first pass recorded %q, want %q", reissued.Reason, v1beta1.ReasonCredentialReissued)
 	}
 
 	second, err := h.reconciler.Cluster(ctx, h.cluster, first, 1)
@@ -136,7 +136,7 @@ func TestARestoredIdentityIsRecorded(t *testing.T) {
 	ctx := t.Context()
 	h := newPassHarness(t)
 
-	first, err := h.reconciler.Cluster(ctx, h.cluster, v1alpha1.ClusterConnectionStatus{}, 1)
+	first, err := h.reconciler.Cluster(ctx, h.cluster, v1beta1.ClusterConnectionStatus{}, 1)
 	if err != nil {
 		t.Fatalf("the first pass failed: %v", err)
 	}
@@ -155,9 +155,9 @@ func TestARestoredIdentityIsRecorded(t *testing.T) {
 	}
 
 	events := h.recorder.recorded()
-	restored, found := findEvent(events, v1alpha1.ReasonIdentityRestored)
+	restored, found := findEvent(events, v1beta1.ReasonIdentityRestored)
 	if !found {
-		t.Fatalf("no %s event was recorded: %+v", v1alpha1.ReasonIdentityRestored, events)
+		t.Fatalf("no %s event was recorded: %+v", v1beta1.ReasonIdentityRestored, events)
 	}
 	if restored.Type != corev1.EventTypeWarning {
 		t.Errorf("the event is %s, want %s: a deleted identity is not routine",
@@ -173,9 +173,9 @@ func TestARestoredIdentityIsRecorded(t *testing.T) {
 	}
 
 	// And the reissue it forces, since a token bound to the old UID is dead.
-	if _, found := findEvent(events, v1alpha1.ReasonCredentialReissued); !found {
+	if _, found := findEvent(events, v1beta1.ReasonCredentialReissued); !found {
 		t.Errorf("no %s event accompanied the restored identity: %+v",
-			v1alpha1.ReasonCredentialReissued, events)
+			v1beta1.ReasonCredentialReissued, events)
 	}
 }
 
@@ -206,7 +206,7 @@ func TestAFailingRenewalIsRecordedOnceAndAgainWhenTheReasonChanges(t *testing.T)
 	recorder := recorderFor(t, r)
 
 	// Due for renewal: issued a day ago, which is the interval.
-	status := v1alpha1.ClusterConnectionStatus{
+	status := v1beta1.ClusterConnectionStatus{
 		SelfCredentialExpiresAt: &metav1.Time{Time: expires},
 		SelfCredentialIssuedAt:  &metav1.Time{Time: r.now().Add(-25 * time.Hour)},
 	}
@@ -220,9 +220,9 @@ func TestAFailingRenewalIsRecordedOnceAndAgainWhenTheReasonChanges(t *testing.T)
 	}
 	// The same reason the condition carries, so that 'kubectl describe' and
 	// 'kubectl get ccon' do not name one failure two different ways.
-	if failed.Reason != v1alpha1.ReasonRenewalMintFailed {
+	if failed.Reason != v1beta1.ReasonRenewalMintFailed {
 		t.Errorf("the event reason is %q, want the condition's %q",
-			failed.Reason, v1alpha1.ReasonRenewalMintFailed)
+			failed.Reason, v1beta1.ReasonRenewalMintFailed)
 	}
 	if !strings.Contains(failed.Message, "bootstrapped again") {
 		t.Errorf("the message does not say what running out costs: %q", failed.Message)
@@ -248,9 +248,9 @@ func TestAFailingRenewalIsRecordedOnceAndAgainWhenTheReasonChanges(t *testing.T)
 		t.Fatalf("a renewal failing for a new reason recorded %d events in total, want 2: %+v",
 			len(events), events)
 	}
-	if events[1].Reason != v1alpha1.ReasonRenewalUnverified {
+	if events[1].Reason != v1beta1.ReasonRenewalUnverified {
 		t.Errorf("the second event reason is %q, want %q",
-			events[1].Reason, v1alpha1.ReasonRenewalUnverified)
+			events[1].Reason, v1beta1.ReasonRenewalUnverified)
 	}
 }
 
@@ -275,8 +275,8 @@ func TestRecoveryIsRecordedOnlyAfterAFailure(t *testing.T) {
 		return r, recorderFor(t, r), &clusterAccess{client: downstreamClient, ca: testCA, expiresAt: oldExpiry}
 	}
 
-	dueForRenewal := func(r *Reconciler) v1alpha1.ClusterConnectionStatus {
-		return v1alpha1.ClusterConnectionStatus{
+	dueForRenewal := func(r *Reconciler) v1beta1.ClusterConnectionStatus {
+		return v1beta1.ClusterConnectionStatus{
 			SelfCredentialExpiresAt: &metav1.Time{Time: oldExpiry},
 			SelfCredentialIssuedAt:  &metav1.Time{Time: r.now().Add(-25 * time.Hour)},
 		}
@@ -300,8 +300,8 @@ func TestRecoveryIsRecordedOnlyAfterAFailure(t *testing.T) {
 		status := dueForRenewal(r)
 		// What the previous pass left behind, which is the only thing that makes this
 		// pass a recovery rather than a Tuesday.
-		setCondition(&status, v1alpha1.ConditionSelfCredentialValid, metav1.ConditionFalse,
-			v1alpha1.ReasonRenewalMintFailed, "the API server refused to mint a token", 1)
+		setCondition(&status, v1beta1.ConditionSelfCredentialValid, metav1.ConditionFalse,
+			v1beta1.ReasonRenewalMintFailed, "the API server refused to mint a token", 1)
 
 		r.maintainSelfCredential(ctx, cluster, access, &status, r.logger, r.now())
 
@@ -309,12 +309,12 @@ func TestRecoveryIsRecordedOnlyAfterAFailure(t *testing.T) {
 		if recovered.Type != corev1.EventTypeNormal {
 			t.Errorf("the event is %s, want %s", recovered.Type, corev1.EventTypeNormal)
 		}
-		if recovered.Reason != v1alpha1.ReasonRenewalRecovered {
-			t.Errorf("the event reason is %q, want %q", recovered.Reason, v1alpha1.ReasonRenewalRecovered)
+		if recovered.Reason != v1beta1.ReasonRenewalRecovered {
+			t.Errorf("the event reason is %q, want %q", recovered.Reason, v1beta1.ReasonRenewalRecovered)
 		}
 		// It names what had been failing, since that is what someone reading the
 		// history is trying to pair this with.
-		if !strings.Contains(recovered.Message, v1alpha1.ReasonRenewalMintFailed) {
+		if !strings.Contains(recovered.Message, v1beta1.ReasonRenewalMintFailed) {
 			t.Errorf("the message does not say what had been failing: %q", recovered.Message)
 		}
 		if !strings.Contains(recovered.Message, newExpiry.Format(time.RFC3339)) {
@@ -513,31 +513,31 @@ func TestAForeignFieldManagerIsReportedOnTheObject(t *testing.T) {
 	r.cfg.ArgoCDNamespace = "argocd"
 	recorder := recorderFor(t, r)
 
-	var status v1alpha1.ClusterConnectionStatus
+	var status v1beta1.ClusterConnectionStatus
 	r.reportSecretOwnership(ctx, cluster, &status, []string{"argocd"}, r.logger)
 
-	cond := meta.FindStatusCondition(status.Conditions, v1alpha1.ConditionSecretExclusivelyOwned)
+	cond := meta.FindStatusCondition(status.Conditions, v1beta1.ConditionSecretExclusivelyOwned)
 	if cond == nil {
 		t.Fatal("nothing was written about who owns the cluster Secret")
 	}
 	if cond.Status != metav1.ConditionFalse {
-		t.Errorf("%s is %s, want False", v1alpha1.ConditionSecretExclusivelyOwned, cond.Status)
+		t.Errorf("%s is %s, want False", v1beta1.ConditionSecretExclusivelyOwned, cond.Status)
 	}
-	if cond.Reason != v1alpha1.ReasonForeignFieldManager {
-		t.Errorf("reason is %q, want %q", cond.Reason, v1alpha1.ReasonForeignFieldManager)
+	if cond.Reason != v1beta1.ReasonForeignFieldManager {
+		t.Errorf("reason is %q, want %q", cond.Reason, v1beta1.ReasonForeignFieldManager)
 	}
 	// The message has to cover both readings, because they are wildly different in
 	// consequence and only a person can say which happened.
-	for _, want := range []string{"argocd/cluster-standalone-1", "argocd", v1alpha1.AnnotationAdopted, "collided"} {
+	for _, want := range []string{"argocd/cluster-standalone-1", "argocd", v1beta1.AnnotationAdopted, "collided"} {
 		if !strings.Contains(cond.Message, want) {
 			t.Errorf("the message does not mention %q: %q", want, cond.Message)
 		}
 	}
 
 	warned := only(t, recorder.recorded())
-	if warned.Type != corev1.EventTypeWarning || warned.Reason != v1alpha1.ReasonForeignFieldManager {
+	if warned.Type != corev1.EventTypeWarning || warned.Reason != v1beta1.ReasonForeignFieldManager {
 		t.Errorf("recorded %s/%s, want a Warning with reason %s",
-			warned.Type, warned.Reason, v1alpha1.ReasonForeignFieldManager)
+			warned.Type, warned.Reason, v1beta1.ReasonForeignFieldManager)
 	}
 
 	// Co-ownership persists — Force does not evict the previous manager — so the
@@ -565,18 +565,18 @@ func TestAnAdoptedRegistrationIsReportedWithoutWarning(t *testing.T) {
 	r.cfg.ArgoCDNamespace = "argocd"
 	recorder := recorderFor(t, r)
 
-	var status v1alpha1.ClusterConnectionStatus
+	var status v1beta1.ClusterConnectionStatus
 	r.reportSecretOwnership(ctx, cluster, &status, []string{"argocd"}, r.logger)
 
-	cond := meta.FindStatusCondition(status.Conditions, v1alpha1.ConditionSecretExclusivelyOwned)
+	cond := meta.FindStatusCondition(status.Conditions, v1beta1.ConditionSecretExclusivelyOwned)
 	if cond == nil {
 		t.Fatal("nothing was written about who owns the cluster Secret")
 	}
 	if cond.Status != metav1.ConditionTrue {
-		t.Errorf("%s is %s, want True — adoption was requested", v1alpha1.ConditionSecretExclusivelyOwned, cond.Status)
+		t.Errorf("%s is %s, want True — adoption was requested", v1beta1.ConditionSecretExclusivelyOwned, cond.Status)
 	}
-	if cond.Reason != v1alpha1.ReasonAdoptedRegistration {
-		t.Errorf("reason is %q, want %q", cond.Reason, v1alpha1.ReasonAdoptedRegistration)
+	if cond.Reason != v1beta1.ReasonAdoptedRegistration {
+		t.Errorf("reason is %q, want %q", cond.Reason, v1beta1.ReasonAdoptedRegistration)
 	}
 	// Still stated: it is the difference between a Secret this tool created and one
 	// it inherited, and nothing else records that.
@@ -599,15 +599,15 @@ func TestASecretThisToolAloneManagesReportsTrue(t *testing.T) {
 	})
 	r.cfg.ArgoCDNamespace = "argocd"
 
-	var status v1alpha1.ClusterConnectionStatus
+	var status v1beta1.ClusterConnectionStatus
 	r.reportSecretOwnership(t.Context(), testCluster(), &status, nil, r.logger)
 
-	cond := meta.FindStatusCondition(status.Conditions, v1alpha1.ConditionSecretExclusivelyOwned)
+	cond := meta.FindStatusCondition(status.Conditions, v1beta1.ConditionSecretExclusivelyOwned)
 	if cond == nil {
 		t.Fatal("nothing was written about who owns the cluster Secret")
 	}
-	if cond.Status != metav1.ConditionTrue || cond.Reason != v1alpha1.ReasonReady {
-		t.Errorf("condition is %s/%s, want True/%s", cond.Status, cond.Reason, v1alpha1.ReasonReady)
+	if cond.Status != metav1.ConditionTrue || cond.Reason != v1beta1.ReasonReady {
+		t.Errorf("condition is %s/%s, want True/%s", cond.Status, cond.Reason, v1beta1.ReasonReady)
 	}
 	if events := recorderFor(t, r).recorded(); len(events) != 0 {
 		t.Errorf("a Secret this tool alone manages recorded %d events, want none: %+v", len(events), events)

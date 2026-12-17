@@ -13,7 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/krisiasty/k2a-token-sync/api/v1alpha1"
+	"github.com/krisiasty/k2a-token-sync/api/v1beta1"
 	"github.com/krisiasty/k2a-token-sync/internal/config"
 	"github.com/krisiasty/k2a-token-sync/internal/inventory"
 	"github.com/krisiasty/k2a-token-sync/internal/reconcile"
@@ -104,16 +104,16 @@ const (
 // concrete types wired up in main satisfy them as they are.
 type clusterInventory interface {
 	List(ctx context.Context) ([]inventory.Entry, error)
-	UpdateStatus(ctx context.Context, name string, status v1alpha1.ClusterConnectionStatus) error
+	UpdateStatus(ctx context.Context, name string, status v1beta1.ClusterConnectionStatus) error
 }
 
 type clusterReconciler interface {
 	Cluster(
 		ctx context.Context,
 		cluster config.Cluster,
-		prior v1alpha1.ClusterConnectionStatus,
+		prior v1beta1.ClusterConnectionStatus,
 		generation int64,
-	) (v1alpha1.ClusterConnectionStatus, error)
+	) (v1beta1.ClusterConnectionStatus, error)
 }
 
 // eventRecorder records what the poll decided about an object, as opposed to what
@@ -132,7 +132,7 @@ type eventRecorder interface {
 type clusterState struct {
 	cluster    config.Cluster
 	generation int64
-	status     v1alpha1.ClusterConnectionStatus
+	status     v1beta1.ClusterConnectionStatus
 
 	dueAt   time.Time
 	backoff time.Duration
@@ -202,6 +202,11 @@ type scheduler struct {
 	// rather than every ten minutes. A warning repeated forever is one people
 	// filter out, and the condition on each object carries the standing state.
 	schemaStale bool
+
+	// crdMissing is whether the last poll found ClusterConnections not served at
+	// this build's version, so the poll that finds them again can re-run the
+	// schema check rather than keep a verdict reached while they were not.
+	crdMissing bool
 
 	now func() time.Time
 }
@@ -313,7 +318,7 @@ func (s *scheduler) checkSchema(ctx context.Context) {
 // same finding for anyone watching either.
 func (s *scheduler) restampSchemaCondition(ctx context.Context) {
 	s.mu.Lock()
-	pending := make(map[string]v1alpha1.ClusterConnectionStatus, len(s.state))
+	pending := make(map[string]v1beta1.ClusterConnectionStatus, len(s.state))
 	for name, state := range s.state {
 		// A pass in flight writes its own status when it finishes, and will pick
 		// up the new verdict on the way through writeStatus. Writing underneath
@@ -338,12 +343,25 @@ func (s *scheduler) tick(ctx context.Context) {
 
 	if err := s.refresh(ctx); err != nil {
 		if inventory.IsCRDMissing(err) {
-			s.logger.Error("the ClusterConnection CRD is not installed; apply the chart's crds/ directory",
-				"error", err)
+			// A CRD older than this build looks exactly like no CRD: it exists, but
+			// not at the version listed, so the API server answers NotFound. Both
+			// have the same remedy, so one message names both.
+			s.logger.Error(inventory.ErrNotServed.Error(), "error", err)
+			s.crdMissing = true
 		} else {
 			s.logger.Error("listing the inventory failed", "error", err)
 		}
 		return
+	}
+
+	if s.crdMissing {
+		// The CRD has just been installed or upgraded. Whatever the schema check
+		// found while it was missing says nothing about the one now served, and it
+		// would otherwise stand for up to schemaCheckInterval — so check again now,
+		// before any status written below picks the old verdict up.
+		s.crdMissing = false
+		s.lastSchemaAt = time.Time{}
+		s.checkSchema(ctx)
 	}
 
 	s.dispatch(ctx)
@@ -429,7 +447,7 @@ func (s *scheduler) blockedClusters() []*clusterState {
 // also the reason the Event carries, so that the two never name one situation two
 // different ways.
 func (s *scheduler) verdictFor(state *clusterState) (
-	desired v1alpha1.ClusterConnectionStatus, name, reason, cause string, needed bool,
+	desired v1beta1.ClusterConnectionStatus, name, reason, cause string, needed bool,
 ) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -456,7 +474,7 @@ func (s *scheduler) verdictFor(state *clusterState) (
 // server rejects outright, which would lose the message along with the reason.
 func verdictCause(state *clusterState) string {
 	if state.invalidCause == "" {
-		return v1alpha1.ReasonInvalidSpec
+		return v1beta1.ReasonInvalidSpec
 	}
 	return state.invalidCause
 }
@@ -469,7 +487,7 @@ func verdictCause(state *clusterState) string {
 // what the object already says, and a pass that finished after the verdict was
 // formed, which has its own result and a fingerprint worth keeping. Applying it
 // twice changes nothing, so the two agreeing matters more than which writes last.
-func rejectedStatus(status v1alpha1.ClusterConnectionStatus, state *clusterState) v1alpha1.ClusterConnectionStatus {
+func rejectedStatus(status v1beta1.ClusterConnectionStatus, state *clusterState) v1beta1.ClusterConnectionStatus {
 	status.Conditions = slices.Clone(status.Conditions)
 
 	// The generation that was rejected, so that fixing the object is visibly
@@ -479,16 +497,16 @@ func rejectedStatus(status v1alpha1.ClusterConnectionStatus, state *clusterState
 	reason := verdictCause(state)
 
 	status.LastAction = "not reconciled: " + state.invalidReason
-	setRejectedCondition(&status, v1alpha1.ConditionReady, metav1.ConditionFalse, reason, state)
+	setRejectedCondition(&status, v1beta1.ConditionReady, metav1.ConditionFalse, reason, state)
 
 	// Conflict is the one condition that names something outside this object, so it
 	// is set only for a conflict itself and removed as soon as the cause is
 	// something else. Leaving it behind would have an object blaming a neighbour for
 	// a problem in its own spec.
 	if namesAnotherConnection(reason) {
-		setRejectedCondition(&status, v1alpha1.ConditionConflict, metav1.ConditionTrue, reason, state)
+		setRejectedCondition(&status, v1beta1.ConditionConflict, metav1.ConditionTrue, reason, state)
 	} else {
-		meta.RemoveStatusCondition(&status.Conditions, v1alpha1.ConditionConflict)
+		meta.RemoveStatusCondition(&status.Conditions, v1beta1.ConditionConflict)
 	}
 	return status
 }
@@ -499,11 +517,11 @@ func rejectedStatus(status v1alpha1.ClusterConnectionStatus, state *clusterState
 // the two conflicts want different remedies: rename one Secret, or delete one
 // duplicate.
 func namesAnotherConnection(reason string) bool {
-	return reason == v1alpha1.ReasonSecretNameConflict || reason == v1alpha1.ReasonEndpointConflict
+	return reason == v1beta1.ReasonSecretNameConflict || reason == v1beta1.ReasonEndpointConflict
 }
 
 func setRejectedCondition(
-	status *v1alpha1.ClusterConnectionStatus,
+	status *v1beta1.ClusterConnectionStatus,
 	conditionType string,
 	value metav1.ConditionStatus,
 	reason string,
@@ -533,7 +551,7 @@ func (s *scheduler) refresh(ctx context.Context) error {
 	// verdict is worth a note: nothing else marks it, since fixing a conflict does
 	// not change either object's generation.
 	for _, name := range s.updateSchedule(entries) {
-		s.events.Normal(ctx, name, v1alpha1.ReasonReconciliationResumed,
+		s.events.Normal(ctx, name, v1beta1.ReasonReconciliationResumed,
 			"the reason this cluster was not being reconciled is resolved; a pass is due immediately")
 	}
 	return nil
@@ -722,7 +740,7 @@ func (s *scheduler) reconcileOne(ctx context.Context, state *clusterState) {
 	// cluster never gets one. The reconciler knows nothing about Conflict and would
 	// carry it forward untouched, leaving an object that reconciles perfectly well
 	// still accusing a neighbour that may not even exist any more.
-	meta.RemoveStatusCondition(&prior.Conditions, v1alpha1.ConditionConflict)
+	meta.RemoveStatusCondition(&prior.Conditions, v1beta1.ConditionConflict)
 	s.mu.Unlock()
 
 	// When the pass started, not when it finished. Scheduling from the end would add
@@ -833,8 +851,8 @@ func (s *scheduler) reconcileOne(ctx context.Context, state *clusterState) {
 func (s *scheduler) settleVerdict(
 	ctx context.Context,
 	state *clusterState,
-	reconciled v1alpha1.ClusterConnectionStatus,
-	written v1alpha1.ClusterConnectionStatus,
+	reconciled v1beta1.ClusterConnectionStatus,
+	written v1beta1.ClusterConnectionStatus,
 ) {
 	s.mu.Lock()
 	desired := reconciled
@@ -872,7 +890,7 @@ func (s *scheduler) settleVerdict(
 // It takes the loop's context rather than the pass's: a pass that ran out of time
 // still has something worth writing down, and that is precisely the pass whose
 // deadline has already gone.
-func (s *scheduler) writeStatus(ctx context.Context, name string, status v1alpha1.ClusterConnectionStatus) error {
+func (s *scheduler) writeStatus(ctx context.Context, name string, status v1beta1.ClusterConnectionStatus) error {
 	s.setSchemaCondition(&status)
 
 	writeCtx, cancel := context.WithTimeout(ctx, inventoryTimeout)
@@ -891,21 +909,21 @@ func (s *scheduler) writeStatus(ctx context.Context, name string, status v1alpha
 // Nothing is written before the first check completes. A condition claiming the
 // schema is current because nothing has looked yet would be worse than none, for
 // the same reason the metric is not exported until then.
-func (s *scheduler) setSchemaCondition(status *v1alpha1.ClusterConnectionStatus) {
+func (s *scheduler) setSchemaCondition(status *v1beta1.ClusterConnectionStatus) {
 	check, checked := s.health.schemaCheck()
 	if !checked {
 		return
 	}
 
-	state, reason, message := metav1.ConditionTrue, v1alpha1.ReasonReady,
+	state, reason, message := metav1.ConditionTrue, v1beta1.ReasonReady,
 		"the ClusterConnection CRD matches this build"
 	switch {
 	case check.Unverifiable != nil:
-		state, reason = metav1.ConditionUnknown, v1alpha1.ReasonSchemaUnverified
+		state, reason = metav1.ConditionUnknown, v1beta1.ReasonSchemaUnverified
 		message = "could not read the CRD to check it matches this build, so whether fields set here " +
 			"are being discarded is unknown: " + check.Unverifiable.Error()
 	case check.Stale():
-		state, reason = metav1.ConditionFalse, v1alpha1.ReasonSchemaOutdated
+		state, reason = metav1.ConditionFalse, v1beta1.ReasonSchemaOutdated
 		message = "the CRD is older than this build, so the API server discards these fields when they are " +
 			"set: " + check.Missing() + ". Upgrade the k2a-token-sync-crds chart"
 	}
@@ -914,7 +932,7 @@ func (s *scheduler) setSchemaCondition(status *v1alpha1.ClusterConnectionStatus)
 	// the generation of the object it is written on, and claiming otherwise
 	// would make it look settled by a pass that never considered it.
 	meta.SetStatusCondition(&status.Conditions, metav1.Condition{
-		Type: v1alpha1.ConditionSchemaCurrent, Status: state, Reason: reason, Message: message,
+		Type: v1beta1.ConditionSchemaCurrent, Status: state, Reason: reason, Message: message,
 	})
 }
 
@@ -923,7 +941,7 @@ func (s *scheduler) setSchemaCondition(status *v1alpha1.ClusterConnectionStatus)
 // It takes only the moment the pass began, so the pass's own duration cannot leak
 // into the interval — which is the whole point, and why this is a function rather
 // than two lines inline reading the clock again.
-func dueAfterPass(startedAt time.Time, status v1alpha1.ClusterConnectionStatus) time.Time {
+func dueAfterPass(startedAt time.Time, status v1beta1.ClusterConnectionStatus) time.Time {
 	return startedAt.Add(nextInterval(status, startedAt))
 }
 
@@ -935,7 +953,7 @@ func dueAfterPass(startedAt time.Time, status v1alpha1.ClusterConnectionStatus) 
 // --service-account-max-token-expiration, and against a token measured in minutes
 // half the remaining life is the interval that keeps a margin of one whole
 // refresh. The floor stops that from becoming a busy wait.
-func nextInterval(status v1alpha1.ClusterConnectionStatus, now time.Time) time.Duration {
+func nextInterval(status v1beta1.ClusterConnectionStatus, now time.Time) time.Duration {
 	if status.TokenExpiresAt == nil || status.TokenExpiresAt.IsZero() {
 		return maxPassInterval
 	}
@@ -1006,7 +1024,7 @@ func (s *scheduler) reportLocked() []clusterReport {
 
 		if state.invalidReason != "" {
 			report.Error = state.invalidReason
-		} else if cond := meta.FindStatusCondition(state.status.Conditions, v1alpha1.ConditionReady); cond != nil {
+		} else if cond := meta.FindStatusCondition(state.status.Conditions, v1beta1.ConditionReady); cond != nil {
 			report.Synced = reconciledNow && cond.Status == metav1.ConditionTrue
 			if cond.Status != metav1.ConditionTrue {
 				report.Error = cond.Message

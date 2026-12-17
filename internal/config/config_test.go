@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/krisiasty/k2a-token-sync/api/v1alpha1"
+	"github.com/krisiasty/k2a-token-sync/api/v1beta1"
 )
 
 func discardLogger() *slog.Logger {
@@ -16,10 +16,10 @@ func discardLogger() *slog.Logger {
 
 // minimalSpec is what the API server hands over once schema defaults are
 // applied, so the defaults appear here rather than being inferred by FromSpec.
-func minimalSpec() v1alpha1.ClusterConnectionSpec {
-	return v1alpha1.ClusterConnectionSpec{
+func minimalSpec() v1beta1.ClusterConnectionSpec {
+	return v1beta1.ClusterConnectionSpec{
 		Endpoint: "10.0.0.10",
-		ServiceAccount: &v1alpha1.ServiceAccountRef{
+		ServiceAccount: &v1beta1.ServiceAccountRef{
 			Name:      defaultServiceAccountName,
 			Namespace: defaultServiceAccountNS,
 		},
@@ -73,7 +73,7 @@ func TestFromSpecDerivesNamesAndEndpoint(t *testing.T) {
 func TestFromSpecToleratesUndefaultedSpec(t *testing.T) {
 	t.Parallel()
 
-	cluster, err := FromSpec("downstream-1", v1alpha1.ClusterConnectionSpec{Endpoint: "10.0.0.10"})
+	cluster, err := FromSpec("downstream-1", v1beta1.ClusterConnectionSpec{Endpoint: "10.0.0.10"})
 	if err != nil {
 		t.Fatalf("FromSpec returned unexpected error: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestFromSpecOverrides(t *testing.T) {
 	spec.SecretName = "cluster-custom"
 	spec.Project = "platform"
 	spec.TokenTTL = "12h"
-	spec.ServiceAccount = &v1alpha1.ServiceAccountRef{Name: "argo-sa", Namespace: "argo-system"}
+	spec.ServiceAccount = &v1beta1.ServiceAccountRef{Name: "argo-sa", Namespace: "argo-system"}
 
 	cluster, err := FromSpec("downstream-1", spec)
 	if err != nil {
@@ -134,13 +134,13 @@ func TestFromSpecRejects(t *testing.T) {
 	cases := []struct {
 		name    string
 		objName string
-		mutate  func(*v1alpha1.ClusterConnectionSpec)
+		mutate  func(*v1beta1.ClusterConnectionSpec)
 		want    string
 	}{
 		{
 			name:    "empty name",
 			objName: "",
-			mutate:  func(*v1alpha1.ClusterConnectionSpec) {},
+			mutate:  func(*v1beta1.ClusterConnectionSpec) {},
 			want:    "name must not be empty",
 		},
 		{
@@ -148,43 +148,43 @@ func TestFromSpecRejects(t *testing.T) {
 			// produce objects the API server rejects.
 			name:    "name too long for derived secret names",
 			objName: strings.Repeat("a", maxClusterNameLength+1),
-			mutate:  func(*v1alpha1.ClusterConnectionSpec) {},
+			mutate:  func(*v1beta1.ClusterConnectionSpec) {},
 			want:    "exceeds 63 characters",
 		},
 		{
 			name:    "empty endpoint",
 			objName: "a",
-			mutate:  func(s *v1alpha1.ClusterConnectionSpec) { s.Endpoint = "" },
+			mutate:  func(s *v1beta1.ClusterConnectionSpec) { s.Endpoint = "" },
 			want:    "endpoint must not be empty",
 		},
 		{
 			name:    "endpoint with a path",
 			objName: "a",
-			mutate:  func(s *v1alpha1.ClusterConnectionSpec) { s.Endpoint = "example.com/k8s/clusters/local" },
+			mutate:  func(s *v1beta1.ClusterConnectionSpec) { s.Endpoint = "example.com/k8s/clusters/local" },
 			want:    "not a URL path",
 		},
 		{
 			name:    "non-numeric port",
 			objName: "a",
-			mutate:  func(s *v1alpha1.ClusterConnectionSpec) { s.Endpoint = "example.com:https" },
+			mutate:  func(s *v1beta1.ClusterConnectionSpec) { s.Endpoint = "example.com:https" },
 			want:    "non-numeric port",
 		},
 		{
 			name:    "token ttl below the floor",
 			objName: "a",
-			mutate:  func(s *v1alpha1.ClusterConnectionSpec) { s.TokenTTL = "30s" },
+			mutate:  func(s *v1beta1.ClusterConnectionSpec) { s.TokenTTL = "30s" },
 			want:    "must be at least",
 		},
 		{
 			name:    "self token ttl below the floor",
 			objName: "a",
-			mutate:  func(s *v1alpha1.ClusterConnectionSpec) { s.SelfTokenTTL = "1s" },
+			mutate:  func(s *v1beta1.ClusterConnectionSpec) { s.SelfTokenTTL = "1s" },
 			want:    "must be at least",
 		},
 		{
 			name:    "unparsable duration",
 			objName: "a",
-			mutate:  func(s *v1alpha1.ClusterConnectionSpec) { s.TokenTTL = "soon" },
+			mutate:  func(s *v1beta1.ClusterConnectionSpec) { s.TokenTTL = "soon" },
 			want:    "not a valid duration",
 		},
 	}
@@ -453,7 +453,7 @@ func TestRemovalClusterRejects(t *testing.T) {
 func TestScopingFieldsDefaultToTodaysBehaviour(t *testing.T) {
 	t.Parallel()
 
-	cluster, err := FromSpec("standalone-1", v1alpha1.ClusterConnectionSpec{
+	cluster, err := FromSpec("standalone-1", v1beta1.ClusterConnectionSpec{
 		Endpoint:    "10.1.0.10",
 		ClusterRole: defaultClusterRole, // what the schema's default supplies
 	})
@@ -478,7 +478,7 @@ func TestScopingFieldsAreCarriedThrough(t *testing.T) {
 	t.Parallel()
 
 	yes := true
-	cluster, err := FromSpec("standalone-1", v1alpha1.ClusterConnectionSpec{
+	cluster, err := FromSpec("standalone-1", v1beta1.ClusterConnectionSpec{
 		Endpoint:         "10.1.0.10",
 		ClusterRole:      "argocd-restricted",
 		Namespaces:       []string{"team-a", "team-b"},
@@ -504,7 +504,7 @@ func TestScopingFieldsAreCarriedThrough(t *testing.T) {
 func TestAnEmptyClusterRoleFallsBackToTheDefault(t *testing.T) {
 	t.Parallel()
 
-	cluster, err := FromSpec("standalone-1", v1alpha1.ClusterConnectionSpec{Endpoint: "10.1.0.10"})
+	cluster, err := FromSpec("standalone-1", v1beta1.ClusterConnectionSpec{Endpoint: "10.1.0.10"})
 	if err != nil {
 		t.Fatalf("FromSpec returned unexpected error: %v", err)
 	}
@@ -521,7 +521,7 @@ func TestClusterResourcesWithoutNamespacesIsRejected(t *testing.T) {
 	t.Parallel()
 
 	yes := true
-	_, err := FromSpec("standalone-1", v1alpha1.ClusterConnectionSpec{
+	_, err := FromSpec("standalone-1", v1beta1.ClusterConnectionSpec{
 		Endpoint:         "10.1.0.10",
 		ClusterResources: &yes,
 	})

@@ -7,7 +7,7 @@ import (
 
 	"sigs.k8s.io/yaml"
 
-	"github.com/krisiasty/k2a-token-sync/api/v1alpha1"
+	"github.com/krisiasty/k2a-token-sync/api/v1beta1"
 )
 
 // TestShippedExampleIsValid decodes examples/cluster-connection.yaml with the
@@ -29,13 +29,13 @@ func TestShippedExampleIsValid(t *testing.T) {
 		t.Fatalf("the example is missing: %v", err)
 	}
 
-	var obj v1alpha1.ClusterConnection
+	var obj v1beta1.ClusterConnection
 	if err := yaml.UnmarshalStrict(raw, &obj); err != nil {
 		t.Fatalf("the example in %s does not match the API types: %v", path, err)
 	}
 
-	if obj.APIVersion != "k2a-token-sync.io/v1alpha1" {
-		t.Errorf("apiVersion = %q, want k2a-token-sync.io/v1alpha1", obj.APIVersion)
+	if obj.APIVersion != "k2a-token-sync.io/v1beta1" {
+		t.Errorf("apiVersion = %q, want k2a-token-sync.io/v1beta1", obj.APIVersion)
 	}
 	if obj.Kind != "ClusterConnection" {
 		t.Errorf("kind = %q, want ClusterConnection", obj.Kind)

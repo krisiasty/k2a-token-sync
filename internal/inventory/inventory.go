@@ -10,6 +10,7 @@ package inventory
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -22,16 +23,17 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
 
-	"github.com/krisiasty/k2a-token-sync/api/v1alpha1"
+	"github.com/krisiasty/k2a-token-sync/api/v1beta1"
 	"github.com/krisiasty/k2a-token-sync/internal/config"
 )
 
 // GroupVersionResource identifies ClusterConnection objects.
 var GroupVersionResource = schema.GroupVersionResource{
 	Group:    "k2a-token-sync.io",
-	Version:  "v1alpha1",
+	Version:  "v1beta1",
 	Resource: "clusterconnections",
 }
 
@@ -49,7 +51,7 @@ type Entry struct {
 
 	// Status is the last status k2a-token-sync wrote, and the only record of what it
 	// published: it holds no read permission on the generated Secrets.
-	Status v1alpha1.ClusterConnectionStatus
+	Status v1beta1.ClusterConnectionStatus
 
 	// InvalidReason is set when the entry cannot be reconciled: its spec does not
 	// resolve, or another connection claims the same Secret or the same
@@ -82,6 +84,63 @@ type Client struct {
 // a Role rather than a ClusterRole and holds no cluster-scoped permission.
 func NewClient(dyn dynamic.Interface, namespace string) *Client {
 	return &Client{resource: dyn.Resource(GroupVersionResource).Namespace(namespace)}
+}
+
+// ErrNotServed means the API server does not serve ClusterConnections at the
+// version this build reads and writes, for a reason that could not be narrowed
+// down to one of the two below.
+var ErrNotServed = fmt.Errorf(
+	"the ClusterConnection CRD is not installed, or predates %s; install or upgrade the k2a-token-sync-crds chart",
+	GroupVersionResource.GroupVersion())
+
+// ErrNotInstalled means there is no ClusterConnection CRD at all, so no
+// ClusterConnection can exist either.
+var ErrNotInstalled = errors.New(
+	"the ClusterConnection CRD is not installed; install the k2a-token-sync-crds chart")
+
+// ErrOutdated means the ClusterConnection CRD is installed but does not serve
+// this build's version: it predates it. Every ClusterConnection is still there,
+// only unreadable at this version.
+var ErrOutdated = fmt.Errorf(
+	"the ClusterConnection CRD does not serve %s, so it predates this build; upgrade the k2a-token-sync-crds chart",
+	GroupVersionResource.GroupVersion())
+
+// CheckServed reports whether ClusterConnections can be read at this build's
+// version: nil when they can, ErrNotInstalled when there is no CRD, ErrOutdated
+// when there is one that predates this build, and an error wrapping ErrNotServed
+// when it could not tell those two apart.
+//
+// It exists because a Get cannot tell the difference. An object that is gone and
+// a version the API server does not serve both answer NotFound, and a caller that
+// takes the second for the first acts on an object that is still there. A list
+// can tell them apart: listing a served resource never answers NotFound, since an
+// empty namespace is an empty list.
+//
+// The list cannot say why the version is not served, and the two reasons call for
+// opposite answers. With no CRD there are no objects, so a caller cleaning up
+// after one, or checking for a duplicate of one, has nothing to miss; with an old
+// CRD every object is still there. Discovery tells them apart: the API group is
+// listed exactly while some version of the CRD is installed. Every authenticated
+// user may read discovery, so neither probe needs a permission beyond the list
+// every caller already holds, and none on the CRD itself.
+//
+// Any other error from the list is left to the caller's own reads, which report
+// it in context: this answers one question, and "could not ask" is not a no.
+func (c *Client) CheckServed(ctx context.Context, disc discovery.DiscoveryInterface) error {
+	if _, err := c.resource.List(ctx, metav1.ListOptions{Limit: 1}); !IsCRDMissing(err) {
+		return nil
+	}
+
+	groups, err := discovery.ToDiscoveryInterfaceWithContext(disc).ServerGroupsWithContext(ctx)
+	if err != nil {
+		return fmt.Errorf("%w (whether it is installed at all could not be read: %w)", ErrNotServed, err)
+	}
+	for _, group := range groups.Groups {
+		if group.Name == GroupVersionResource.Group {
+			return ErrOutdated
+		}
+	}
+	return ErrNotInstalled
 }
 
 // Get reads one ClusterConnection and resolves it exactly as List does, so
@@ -142,7 +201,7 @@ func (c *Client) List(ctx context.Context) ([]Entry, error) {
 // port, so the https:// form FromSpec also accepts is rejected at admission and
 // only bootstrap's --endpoint flag ever carries it.
 func blockContestedEndpoints(entries []Entry) {
-	blockContested(entries, v1alpha1.ReasonEndpointConflict,
+	blockContested(entries, v1beta1.ReasonEndpointConflict,
 		func(e Entry) string { return e.Cluster.Endpoint },
 		func(endpoint string, others []string) string {
 			return fmt.Sprintf(
@@ -155,7 +214,7 @@ func blockContestedEndpoints(entries []Entry) {
 // blockContestedSecrets holds back every connection claiming an ArgoCD cluster
 // Secret another connection also claims.
 func blockContestedSecrets(entries []Entry) {
-	blockContested(entries, v1alpha1.ReasonSecretNameConflict,
+	blockContested(entries, v1beta1.ReasonSecretNameConflict,
 		func(e Entry) string { return e.Cluster.SecretName },
 		func(secretName string, others []string) string {
 			return fmt.Sprintf(
@@ -229,7 +288,7 @@ func quoted(names []string) []string {
 }
 
 // UpdateStatus writes the status subresource for one connection.
-func (c *Client) UpdateStatus(ctx context.Context, name string, status v1alpha1.ClusterConnectionStatus) error {
+func (c *Client) UpdateStatus(ctx context.Context, name string, status v1beta1.ClusterConnectionStatus) error {
 	raw, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&status)
 	if err != nil {
 		return fmt.Errorf("encoding status for %s: %w", name, err)
@@ -298,24 +357,24 @@ func decode(obj *unstructured.Unstructured) Entry {
 	}
 	entry.ObservedGeneration = entry.Status.ObservedGeneration
 
-	var cc v1alpha1.ClusterConnection
+	var cc v1beta1.ClusterConnection
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(obj.Object, &cc); err != nil {
 		entry.InvalidReason = fmt.Sprintf("decoding clusterconnection: %v", err)
-		entry.InvalidCause = v1alpha1.ReasonInvalidSpec
+		entry.InvalidCause = v1beta1.ReasonInvalidSpec
 		return entry
 	}
 
 	cluster, err := config.FromSpec(cc.Name, cc.Spec)
 	if err != nil {
 		entry.InvalidReason = err.Error()
-		entry.InvalidCause = v1alpha1.ReasonInvalidSpec
+		entry.InvalidCause = v1beta1.ReasonInvalidSpec
 		return entry
 	}
 	// Not part of the spec, so FromSpec cannot reach it: adoption is recorded as an
 	// annotation by 'bootstrap --adopt'. Only an explicit "true" counts, so that a
 	// half-written or misspelt value reads as no adoption — which is the direction
 	// that reports a takeover rather than excusing one.
-	cluster.AdoptedRegistration = obj.GetAnnotations()[v1alpha1.AnnotationAdopted] == "true"
+	cluster.AdoptedRegistration = obj.GetAnnotations()[v1beta1.AnnotationAdopted] == "true"
 	entry.Cluster = cluster
 	return entry
 }
@@ -337,22 +396,23 @@ func displayName(obj *unstructured.Unstructured) string {
 // published, so discarding it would make fixing the spec cost a needless
 // reissue. If the status itself will not decode there is nothing to preserve,
 // and an empty one is the honest answer.
-func decodeStatus(obj *unstructured.Unstructured) v1alpha1.ClusterConnectionStatus {
+func decodeStatus(obj *unstructured.Unstructured) v1beta1.ClusterConnectionStatus {
 	raw, found, err := unstructured.NestedMap(obj.Object, "status")
 	if err != nil || !found {
-		return v1alpha1.ClusterConnectionStatus{}
+		return v1beta1.ClusterConnectionStatus{}
 	}
 
-	var status v1alpha1.ClusterConnectionStatus
+	var status v1beta1.ClusterConnectionStatus
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(raw, &status); err != nil {
-		return v1alpha1.ClusterConnectionStatus{}
+		return v1beta1.ClusterConnectionStatus{}
 	}
 	return status
 }
 
 // IsCRDMissing reports whether the ClusterConnection CRD itself is absent,
-// which is worth distinguishing from an empty inventory: one means the chart's
-// crds/ were never applied, the other means no clusters are declared yet.
+// or does not serve the version this build lists, which is worth distinguishing
+// from an empty inventory: one means the k2a-token-sync-crds chart is missing or
+// too old, the other means no clusters are declared yet.
 func IsCRDMissing(err error) bool {
 	return meta.IsNoMatchError(err) || apierrors.IsNotFound(err)
 }

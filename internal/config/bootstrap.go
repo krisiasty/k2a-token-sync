@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/krisiasty/k2a-token-sync/api/v1alpha1"
+	"github.com/krisiasty/k2a-token-sync/api/v1beta1"
 )
 
 // BootstrapClusterInput is the subset of cluster settings the bootstrap
@@ -45,7 +45,7 @@ func BootstrapCluster(in BootstrapClusterInput) (Cluster, error) {
 		return Cluster{}, fmt.Errorf("cluster name %q exceeds %d characters", in.Name, maxClusterNameLength)
 	}
 
-	spec := v1alpha1.ClusterConnectionSpec{
+	spec := v1beta1.ClusterConnectionSpec{
 		Endpoint:               in.Endpoint,
 		SelfServiceAccountName: in.SelfServiceAccountName,
 		ClusterRole:            in.ClusterRole,
@@ -55,7 +55,7 @@ func BootstrapCluster(in BootstrapClusterInput) (Cluster, error) {
 	// Left nil unless asked for, so FromSpec applies the same default the schema
 	// would rather than a half-populated reference.
 	if in.ServiceAccountName != "" || in.ServiceAccountNamespace != "" {
-		spec.ServiceAccount = &v1alpha1.ServiceAccountRef{
+		spec.ServiceAccount = &v1beta1.ServiceAccountRef{
 			Name:      in.ServiceAccountName,
 			Namespace: in.ServiceAccountNamespace,
 		}

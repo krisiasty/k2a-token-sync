@@ -13,7 +13,7 @@
 // into a loop built to avoid them.
 //
 // This is not k8s.io/client-go/tools/record. That wants a runtime.Scheme with
-// ClusterConnection registered, which api/v1alpha1 deliberately does not provide,
+// ClusterConnection registered, which api/v1beta1 deliberately does not provide,
 // and a broadcaster goroutine whose aggregation exists to tame recorders that
 // fire constantly. Neither earns its keep for a handful of Events that fire on
 // transitions.

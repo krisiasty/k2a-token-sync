@@ -2,6 +2,7 @@ package inventory
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -13,7 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 
-	"github.com/krisiasty/k2a-token-sync/api/v1alpha1"
+	"github.com/krisiasty/k2a-token-sync/api/v1beta1"
 )
 
 // crdName is the ClusterConnection CRD, which is also the single object
@@ -94,13 +95,20 @@ func CheckSchema(ctx context.Context, dyn dynamic.Interface) SchemaCheck {
 	}
 
 	served, err := servedProperties(crd)
+	if errors.Is(err, errVersionNotServed) {
+		// A CRD that predates this build's version is absence by another name, and
+		// the scheduler reports it in the same breath. Reading it as unverifiable
+		// would log a second warning with the wrong remedy beside that, and stamp
+		// SchemaUnverified onto every connection once the CRD was upgraded.
+		return SchemaCheck{}
+	}
 	if err != nil {
 		return SchemaCheck{Unverifiable: err}
 	}
 
 	return SchemaCheck{
-		MissingSpecFields:   missingFrom(served["spec"], jsonFieldNames(v1alpha1.ClusterConnectionSpec{})),
-		MissingStatusFields: missingFrom(served["status"], jsonFieldNames(v1alpha1.ClusterConnectionStatus{})),
+		MissingSpecFields:   missingFrom(served["spec"], jsonFieldNames(v1beta1.ClusterConnectionSpec{})),
+		MissingStatusFields: missingFrom(served["status"], jsonFieldNames(v1beta1.ClusterConnectionStatus{})),
 	}
 }
 
@@ -143,8 +151,12 @@ func servedProperties(crd *unstructured.Unstructured) (map[string][]string, erro
 		}
 		return out, nil
 	}
-	return nil, fmt.Errorf("the %s CRD does not serve %s", crdName, GroupVersionResource.Version)
+	return nil, errVersionNotServed
 }
+
+// errVersionNotServed is servedProperties finding no schema for this build's
+// version, because the CRD does not serve it.
+var errVersionNotServed = fmt.Errorf("the %s CRD does not serve %s", crdName, GroupVersionResource.Version)
 
 // jsonFieldNames reports the JSON names of a struct's fields.
 //
